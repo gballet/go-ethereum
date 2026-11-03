@@ -20,12 +20,33 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"math/big"
 )
+
+//go:generate go run gen_chainspecs.go
+
+// The chain specs are the JSON files under chainspecs/, kept as the source of
+// truth, and used in the form of the Go literals gen_chainspecs.go generates
+// from them (chainspecs_gen.go): decoding four JSON files through reflection
+// at package init costs every program linking this package some 18 million
+// instructions, which matters to a zkVM guest.
 
 //go:embed chainspecs
 var chainspecs embed.FS
 
+// readChainSpec returns the spec at filename: its generated literal, or, when
+// the literal is missing (gen_chainspecs.go itself runs in that state), the
+// decoded JSON file.
 func readChainSpec(filename string) *ChainConfig {
+	if spec, ok := chainSpecs[filename]; ok {
+		return spec
+	}
+	return decodeChainSpec(filename)
+}
+
+// decodeChainSpec decodes the JSON file at filename; TestChainspecsGenerated
+// compares its result with the generated literal.
+func decodeChainSpec(filename string) *ChainConfig {
 	f, err := chainspecs.Open(filename)
 	if err != nil {
 		panic(fmt.Sprintf("Could not open chainspec for %s: %v", filename, err))
@@ -38,6 +59,15 @@ func readChainSpec(filename string) *ChainConfig {
 		panic(fmt.Sprintf("Could not parse chainspec for %s: %v", filename, err))
 	}
 	return spec
+}
+
+// mustParseBig is for the generated literals of values beyond int64.
+func mustParseBig(s string) *big.Int {
+	v, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		panic("invalid big integer literal " + s)
+	}
+	return v
 }
 
 var BloatnetChainConfig = readChainSpec("chainspecs/bloatnet.json")
