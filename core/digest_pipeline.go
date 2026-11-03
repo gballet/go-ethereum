@@ -51,7 +51,8 @@ func (s *stage[In, Out]) wait() Out {
 }
 
 // digestPipeline turns the receipts and the access list of a block into their
-// digests on a goroutine of its own.
+// digests on a goroutine of its own (or, in a zkVM guest, when they are
+// joined; see pipeline_sync_zkvm.go).
 type digestPipeline struct {
 	receipts   stage[*types.Receipt, receiptDigest]
 	accessList stage[*bal.ConstructionBlockAccessList, accessListDigest]
@@ -59,6 +60,9 @@ type digestPipeline struct {
 	// bloomed tells the pipeline that the receipts arrive with their bloom
 	// filter already computed.
 	bloomed bool
+	txs     int
+
+	runner pipelineRunner
 }
 
 // newDigestPipeline starts the pipeline for a block of txs transactions. Set
@@ -75,20 +79,27 @@ func newDigestPipeline(txs int, bloomed bool) *digestPipeline {
 			done: make(chan struct{}),
 		},
 		bloomed: bloomed,
+		txs:     txs,
 	}
-	go p.run(txs)
+	p.runner.start(p)
 	return p
 }
 
 // run consumes the receipts of the block and computes their digest, then does
 // the same for the access list once it arrives.
-func (p *digestPipeline) run(txs int) {
+func (p *digestPipeline) run() {
+	p.runReceipts()
+	p.runAccessList()
+}
+
+// runReceipts consumes the receipts of the block and computes their digest.
+func (p *digestPipeline) runReceipts() {
 	var (
 		bloom    types.Bloom
-		receipts = make(types.Receipts, 0, txs)
+		receipts = make(types.Receipts, 0, p.txs)
 		stream   = types.NewListHashStream(trie.NewStackTrie(nil))
 	)
-	for range txs {
+	for range p.txs {
 		// The input closes early only when the block was abandoned, nobody
 		// reads the digest then.
 		receipt, ok := <-p.receipts.in
@@ -109,7 +120,10 @@ func (p *digestPipeline) run(txs int) {
 		root:  stream.Hash(),
 	}
 	close(p.receipts.done)
+}
 
+// runAccessList computes the digest of the access list once it arrives.
+func (p *digestPipeline) runAccessList() {
 	// The access list arrives last, once the block is finalized. The stage
 	// closes empty when the block was abandoned, nobody reads the digest then.
 	if list, ok := <-p.accessList.in; ok {
@@ -146,12 +160,14 @@ func (p *digestPipeline) abandon() {
 // joinReceipts waits for the receipts to be digested and returns the result.
 // Afterwards the receipts carry their blooms and are safe to hand back.
 func (p *digestPipeline) joinReceipts() receiptDigest {
+	p.runner.joinReceipts(p)
 	return p.receipts.wait()
 }
 
 // joinAccessList waits for the access list to be digested and returns the
 // result. The list must have been fed first.
 func (p *digestPipeline) joinAccessList() accessListDigest {
+	p.runner.joinAccessList(p)
 	return p.accessList.wait()
 }
 
