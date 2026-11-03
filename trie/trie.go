@@ -25,6 +25,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/internal/spawn"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/trie/trienode"
 	"github.com/ethereum/go-ethereum/triedb/database"
@@ -252,7 +253,7 @@ func (t *Trie) Prefetch(keylist [][]byte) error {
 		keys[hkey[0]] = append(keys[hkey[0]], hkey)
 	}
 	for pos, ks := range keys {
-		eg.Go(func() error {
+		spawn.Go(&eg, func() error {
 			for _, k := range ks {
 				_, newnode, didResolve, err := t.get(fn.Children[pos], k, 1)
 				if err == nil && didResolve {
@@ -530,7 +531,7 @@ func (t *Trie) UpdateBatch(keys [][]byte, values [][]byte) error {
 	// Execute the trie updates in concurrent mode
 	fn.flags = t.newFlag()
 	for pos, ks := range ikeys {
-		eg.Go(func() error {
+		spawn.Go(&eg, func() error {
 			vs := ivals[pos]
 			prefix := []byte{pos}
 			for i, k := range ks {

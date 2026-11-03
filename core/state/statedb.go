@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/types/bal"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/internal/spawn"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/trie"
@@ -1016,7 +1017,7 @@ func (s *StateDB) IntermediateRoot(rules params.Rules) common.Hash {
 				continue
 			}
 			obj := s.stateObjects[addr] // closure for the task runner below
-			workers.Go(func() error {
+			spawn.Go(&workers, func() error {
 				obj.updateRoot()
 
 				// If witness building is enabled and the state object has a trie,
@@ -1364,7 +1365,7 @@ func (s *StateDB) commit(rules params.Rules, blockNumber uint64) (*StateUpdate, 
 	// We need to investigate what's happening as it seems something's wonky.
 	// Obviously it's not an end of the world issue, just something the original
 	// code didn't anticipate for.
-	workers.Go(func() error {
+	spawn.Go(&workers, func() error {
 		// Write the account trie changes, measuring the amount of wasted time
 		_, set := s.trie.Commit(true)
 		if err := merge(set); err != nil {
@@ -1390,7 +1391,7 @@ func (s *StateDB) commit(rules params.Rules, blockNumber uint64) (*StateUpdate, 
 			return nil, errors.New("missing state object")
 		}
 		// Run the storage updates concurrently to one another
-		workers.Go(func() error {
+		spawn.Go(&workers, func() error {
 			// Write any storage changes in the state object to its storage trie
 			update, set, err := obj.commit()
 			if err != nil {

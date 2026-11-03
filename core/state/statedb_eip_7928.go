@@ -28,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/types/bal"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/internal/spawn"
 	"github.com/ethereum/go-ethereum/log"
 	"golang.org/x/sync/errgroup"
 )
@@ -221,7 +222,7 @@ func parallelBALApply(tasks, workers int, apply func(int) error) error {
 		group errgroup.Group
 	)
 	for range workers {
-		group.Go(func() error {
+		spawn.Go(&group, func() error {
 			for {
 				i := int(next.Add(1)) - 1
 				if i >= tasks {
