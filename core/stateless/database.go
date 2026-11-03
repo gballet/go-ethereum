@@ -18,6 +18,7 @@ package stateless
 
 import (
 	"errors"
+	"unsafe"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
@@ -53,7 +54,7 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 	}
 	// Inject all the bytecodes into the ephemeral database
 	for code := range w.Codes {
-		blob := []byte(code)
+		blob := bytesOf(code)
 
 		hasher.Reset()
 		hasher.Write(blob)
@@ -63,7 +64,7 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 	}
 	// Inject all the MPT trie nodes into the ephemeral database
 	for node := range w.State {
-		blob := []byte(node)
+		blob := bytesOf(node)
 
 		hasher.Reset()
 		hasher.Write(blob)
@@ -72,6 +73,13 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 		db.nodes[common.BytesToHash(hash)] = blob
 	}
 	return db
+}
+
+// bytesOf views a witness string as bytes without copying: the witness is
+// immutable, and neither the hasher, the code store (which copies) nor the
+// trie (which only reads a node blob) writes to them.
+func bytesOf(s string) []byte {
+	return unsafe.Slice(unsafe.StringData(s), len(s))
 }
 
 // hashDB is the database behind a stateless execution. The trie nodes, which
@@ -83,6 +91,11 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 type hashDB struct {
 	ethdb.Database
 	nodes map[common.Hash][]byte
+}
+
+// LegacyTrieNode implements rawdb.LegacyTrieNodeReader.
+func (db *hashDB) LegacyTrieNode(hash common.Hash) []byte {
+	return db.nodes[hash]
 }
 
 func (db *hashDB) Has(key []byte) (bool, error) {

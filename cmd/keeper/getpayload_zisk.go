@@ -25,11 +25,23 @@ import (
 )
 
 // getInput reads the RLP-encoded Payload from stdin.
+//
+// The buffer starts large: io.ReadAll starts at 512 bytes and doubles, and on a
+// zkVM every doubling is a copy of the whole payload so far.
 func getInput() []byte {
-	input, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to read input: %v\n", err)
-		os.Exit(14)
+	data := make([]byte, 0, 4<<20)
+	for {
+		if len(data) == cap(data) {
+			data = append(data, 0)[:len(data)]
+		}
+		n, err := os.Stdin.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to read input: %v\n", err)
+			os.Exit(14)
+		}
 	}
-	return input
 }
