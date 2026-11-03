@@ -780,7 +780,7 @@ func (t *Trie) resolveAndTrack(n hashNode, prefix []byte) (node, error) {
 
 	// The returned node blob won't be changed afterward. No need to
 	// deep-copy the slice.
-	return decodeNodeUnsafe(n, blob)
+	return resolveNode(n, blob)
 }
 
 // deletedNodes returns a list of node paths, referring the nodes being deleted
