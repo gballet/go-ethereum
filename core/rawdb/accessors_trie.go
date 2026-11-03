@@ -104,9 +104,19 @@ func DeleteStorageTrieNode(db ethdb.KeyValueWriter, accountHash common.Hash, pat
 	}
 }
 
+// LegacyTrieNodeReader is implemented by a database that can look a legacy
+// trie node up by hash directly, sparing the key slice ReadLegacyTrieNode
+// would otherwise allocate per read.
+type LegacyTrieNodeReader interface {
+	LegacyTrieNode(hash common.Hash) []byte
+}
+
 // ReadLegacyTrieNode retrieves the legacy trie node with the given
 // associated node hash.
 func ReadLegacyTrieNode(db ethdb.KeyValueReader, hash common.Hash) []byte {
+	if r, ok := db.(LegacyTrieNodeReader); ok {
+		return r.LegacyTrieNode(hash)
+	}
 	data, err := db.Get(hash.Bytes())
 	if err != nil {
 		return nil

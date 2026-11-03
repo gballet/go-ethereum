@@ -21,6 +21,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"unsafe"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -64,13 +65,15 @@ func (w *Witness) FromExtWitness(ext *ExtWitness) error {
 		return b.Number.Cmp(a.Number)
 	})
 
+	// The decoded byte slices are referenced by nobody else, so the set's
+	// keys can take them over without a copy.
 	w.Codes = make(map[string]struct{}, len(ext.Codes))
 	for _, code := range ext.Codes {
-		w.Codes[string(code)] = struct{}{}
+		w.Codes[unsafe.String(unsafe.SliceData(code), len(code))] = struct{}{}
 	}
 	w.State = make(map[string]struct{}, len(ext.State))
 	for _, node := range ext.State {
-		w.State[string(node)] = struct{}{}
+		w.State[unsafe.String(unsafe.SliceData(node), len(node))] = struct{}{}
 	}
 	return nil
 }
