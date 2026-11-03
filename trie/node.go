@@ -192,7 +192,7 @@ func decodeShort(hash, elems []byte) (node, error) {
 		}
 		return &shortNode{key, valueNode(val), flag}, nil
 	}
-	r, _, err := decodeRef(rest)
+	r, _, err := decodeRef(rest, nil, 0)
 	if err != nil {
 		return nil, wrapError(err, "val")
 	}
@@ -201,8 +201,9 @@ func decodeShort(hash, elems []byte) (node, error) {
 
 func decodeFull(hash, elems []byte) (*fullNode, error) {
 	n := &fullNode{flags: nodeFlag{hash: hash}}
+	var refs childRefs
 	for i := 0; i < 16; i++ {
-		cld, rest, err := decodeRef(elems)
+		cld, rest, err := decodeRef(elems, &refs, i)
 		if err != nil {
 			return n, wrapError(err, fmt.Sprintf("[%d]", i))
 		}
@@ -220,7 +221,10 @@ func decodeFull(hash, elems []byte) (*fullNode, error) {
 
 const hashLen = len(common.Hash{})
 
-func decodeRef(buf []byte) (node, []byte, error) {
+// decodeRef decodes a child reference. A hash reference of child i of a full
+// node is boxed through refs (see childRefs); refs is nil for a short node's
+// child.
+func decodeRef(buf []byte, refs *childRefs, i int) (node, []byte, error) {
 	kind, val, rest, err := rlp.Split(buf)
 	if err != nil {
 		return nil, buf, err
@@ -241,6 +245,9 @@ func decodeRef(buf []byte) (node, []byte, error) {
 		// empty node
 		return nil, rest, nil
 	case kind == rlp.String && len(val) == 32:
+		if refs != nil {
+			return refs.ref(i, val), rest, nil
+		}
 		return hashNode(val), rest, nil
 	default:
 		return nil, nil, fmt.Errorf("invalid RLP string size %d (want 0 or 32)", len(val))
