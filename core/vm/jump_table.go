@@ -301,7 +301,9 @@ func newHomesteadInstructionSet() JumpTable {
 // newFrontierInstructionSet returns the frontier instructions
 // that can be executed during the frontier phase.
 func newFrontierInstructionSet() JumpTable {
-	tbl := JumpTable{
+	// The operations are laid out in one array, which the table points into:
+	// an allocation per table instead of one per entry.
+	ops := &[256]operation{
 		STOP: {
 			execute:     opStop,
 			constantGas: 0,
@@ -1110,12 +1112,13 @@ func newFrontierInstructionSet() JumpTable {
 	}
 
 	// Fill all unassigned slots with opUndefined.
-	for i, entry := range tbl {
-		if entry == nil {
-			tbl[i] = &operation{execute: opUndefined, maxStack: maxStack(0, 0), undefined: true}
+	var tbl JumpTable
+	for i := range ops {
+		if ops[i].execute == nil {
+			ops[i] = operation{execute: opUndefined, maxStack: maxStack(0, 0), undefined: true}
 		}
+		tbl[i] = &ops[i]
 	}
-
 	return validate(tbl)
 }
 
