@@ -37,6 +37,28 @@ type Payload struct {
 	Witness *stateless.Witness
 }
 
+// DecodeRLP decodes the payload without going through rlp's reflection-based
+// type cache, whose construction a zkVM guest pays for on every run.
+func (p *Payload) DecodeRLP(s *rlp.Stream) error {
+	if _, err := s.List(); err != nil {
+		return err
+	}
+	chainID, err := s.Uint64()
+	if err != nil {
+		return err
+	}
+	block := new(types.Block)
+	if err := block.DecodeRLP(s); err != nil {
+		return err
+	}
+	witness := new(stateless.Witness)
+	if err := witness.DecodeRLP(s); err != nil {
+		return err
+	}
+	p.ChainID, p.Block, p.Witness = chainID, block, witness
+	return s.ListEnd()
+}
+
 func init() {
 	debug.SetGCPercent(-1) // Disable garbage collection
 }
