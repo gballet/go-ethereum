@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/internal/hashtable"
 )
 
 // A zkVM guest executes one block from a witness, through tries that open the
@@ -39,7 +40,7 @@ import (
 // allocation; its children are hash references, copied by value) and the few
 // small nodes embedded in it, copied in full.
 var (
-	decodedNodes   = make(map[common.Hash]node)
+	decodedNodes   = hashtable.New[node](256)
 	decodedNodesMu sync.Mutex
 )
 
@@ -48,7 +49,7 @@ var (
 func resolveNode(hash hashNode, blob []byte) (node, error) {
 	key := common.BytesToHash(hash)
 	decodedNodesMu.Lock()
-	n, ok := decodedNodes[key]
+	n, ok := decodedNodes.Get(key)
 	decodedNodesMu.Unlock()
 	// A reader reports a missing node with an empty blob, which decoding
 	// turns into the error; the cache must not hide it.
@@ -58,7 +59,7 @@ func resolveNode(hash hashNode, blob []byte) (node, error) {
 			return nil, err
 		}
 		decodedNodesMu.Lock()
-		decodedNodes[key] = n
+		decodedNodes.Put(key, n)
 		decodedNodesMu.Unlock()
 	}
 	return copyDecoded(n), nil
