@@ -24,6 +24,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
+	"github.com/ethereum/go-ethereum/internal/hashtable"
 )
 
 // errNotFound is returned for a trie node the witness does not hold.
@@ -43,7 +44,7 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 	var (
 		db = &hashDB{
 			Database: rawdb.NewMemoryDatabase(),
-			nodes:    make(map[common.Hash][]byte, len(w.State)),
+			nodes:    hashtable.New[[]byte](len(w.State)),
 		}
 		hasher = crypto.NewKeccakState()
 		hash   = make([]byte, 32)
@@ -70,7 +71,7 @@ func (w *Witness) MakeHashDB() ethdb.Database {
 		hasher.Write(blob)
 		hasher.Read(hash)
 
-		db.nodes[common.BytesToHash(hash)] = blob
+		db.nodes.Put(common.BytesToHash(hash), blob)
 	}
 	return db
 }
@@ -83,24 +84,25 @@ func bytesOf(s string) []byte {
 }
 
 // hashDB is the database behind a stateless execution. The trie nodes, which
-// the execution reads by hash many times over, live in a map keyed by hash
+// the execution reads by hash many times over, live in a table keyed by hash
 // and are handed out without copying (the witness is immutable, and the trie
 // never writes to a node blob); everything else (headers, code) lives in the
 // memory database it embeds. A trie-node key is a bare 32-byte hash, which
 // no other key is.
 type hashDB struct {
 	ethdb.Database
-	nodes map[common.Hash][]byte
+	nodes *hashtable.Table[[]byte]
 }
 
 // LegacyTrieNode implements rawdb.LegacyTrieNodeReader.
 func (db *hashDB) LegacyTrieNode(hash common.Hash) []byte {
-	return db.nodes[hash]
+	blob, _ := db.nodes.Get(hash)
+	return blob
 }
 
 func (db *hashDB) Has(key []byte) (bool, error) {
 	if len(key) == common.HashLength {
-		_, ok := db.nodes[common.Hash(key)]
+		_, ok := db.nodes.Get(common.Hash(key))
 		return ok, nil
 	}
 	return db.Database.Has(key)
@@ -108,7 +110,7 @@ func (db *hashDB) Has(key []byte) (bool, error) {
 
 func (db *hashDB) Get(key []byte) ([]byte, error) {
 	if len(key) == common.HashLength {
-		if blob, ok := db.nodes[common.Hash(key)]; ok {
+		if blob, ok := db.nodes.Get(common.Hash(key)); ok {
 			return blob, nil
 		}
 		return nil, errNotFound
@@ -118,7 +120,7 @@ func (db *hashDB) Get(key []byte) ([]byte, error) {
 
 func (db *hashDB) Put(key []byte, value []byte) error {
 	if len(key) == common.HashLength {
-		db.nodes[common.Hash(key)] = common.CopyBytes(value)
+		db.nodes.Put(common.Hash(key), common.CopyBytes(value))
 		return nil
 	}
 	return db.Database.Put(key, value)
@@ -126,7 +128,7 @@ func (db *hashDB) Put(key []byte, value []byte) error {
 
 func (db *hashDB) Delete(key []byte) error {
 	if len(key) == common.HashLength {
-		delete(db.nodes, common.Hash(key))
+		db.nodes.Delete(common.Hash(key))
 		return nil
 	}
 	return db.Database.Delete(key)
