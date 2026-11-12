@@ -42,3 +42,5 @@ replace github.com/ethereum/go-ethereum => ../../
 replace github.com/ferranbt/fastssz => ./mocks/fastssz
 
 replace github.com/holiman/bloomfilter/v2 => ./mocks/bloomfilter
+
+replace github.com/VictoriaMetrics/fastcache => ./mocks/fastcache
