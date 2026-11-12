@@ -33,7 +33,7 @@ var (
 	dirtyNodeMissMeter    = metrics.NewRegisteredMeter("pathdb/dirty/node/miss", nil)
 	dirtyNodeReadMeter    = metrics.NewRegisteredMeter("pathdb/dirty/node/read", nil)
 	dirtyNodeWriteMeter   = metrics.NewRegisteredMeter("pathdb/dirty/node/write", nil)
-	dirtyNodeHitDepthHist = metrics.NewRegisteredHistogram("pathdb/dirty/node/depth", nil, metrics.NewExpDecaySample(1028, 0.015))
+	dirtyNodeHitDepthHist = metrics.GetOrRegisterHistogramLazy("pathdb/dirty/node/depth", nil, expDecaySample)
 
 	stateAccountInexMeter     = metrics.NewRegisteredMeter("pathdb/state/account/inex/total", nil)
 	stateStorageInexMeter     = metrics.NewRegisteredMeter("pathdb/state/storage/inex/total", nil)
@@ -49,7 +49,7 @@ var (
 	dirtyStateMissMeter    = metrics.NewRegisteredMeter("pathdb/dirty/state/miss", nil)
 	dirtyStateReadMeter    = metrics.NewRegisteredMeter("pathdb/dirty/state/read", nil)
 	dirtyStateWriteMeter   = metrics.NewRegisteredMeter("pathdb/dirty/state/write", nil)
-	dirtyStateHitDepthHist = metrics.NewRegisteredHistogram("pathdb/dirty/state/depth", nil, metrics.NewExpDecaySample(1028, 0.015))
+	dirtyStateHitDepthHist = metrics.GetOrRegisterHistogramLazy("pathdb/dirty/state/depth", nil, expDecaySample)
 
 	nodeCleanFalseMeter = metrics.NewRegisteredMeter("pathdb/clean/false", nil)
 	nodeDirtyFalseMeter = metrics.NewRegisteredMeter("pathdb/dirty/false", nil)
@@ -140,3 +140,7 @@ var (
 	storageWriteCounter    = metrics.NewRegisteredCounter("pathdb/generation/duration/storage/write", nil)
 	storageCleanCounter    = metrics.NewRegisteredCounter("pathdb/generation/duration/storage/clean", nil)
 )
+
+// expDecaySample is the sample of the histograms above, built when one is
+// registered: a process that registers none (a zkVM guest) never builds it.
+func expDecaySample() metrics.Sample { return metrics.NewExpDecaySample(1028, 0.015) }

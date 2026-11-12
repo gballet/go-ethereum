@@ -59,8 +59,8 @@ var (
 	snapshotDirtyStorageReadMeter  = metrics.NewRegisteredMeter("state/snapshot/dirty/storage/read", nil)
 	snapshotDirtyStorageWriteMeter = metrics.NewRegisteredMeter("state/snapshot/dirty/storage/write", nil)
 
-	snapshotDirtyAccountHitDepthHist = metrics.NewRegisteredHistogram("state/snapshot/dirty/account/hit/depth", nil, metrics.NewExpDecaySample(1028, 0.015))
-	snapshotDirtyStorageHitDepthHist = metrics.NewRegisteredHistogram("state/snapshot/dirty/storage/hit/depth", nil, metrics.NewExpDecaySample(1028, 0.015))
+	snapshotDirtyAccountHitDepthHist = metrics.GetOrRegisterHistogramLazy("state/snapshot/dirty/account/hit/depth", nil, expDecaySample)
+	snapshotDirtyStorageHitDepthHist = metrics.GetOrRegisterHistogramLazy("state/snapshot/dirty/storage/hit/depth", nil, expDecaySample)
 
 	snapshotFlushAccountItemMeter = metrics.NewRegisteredMeter("state/snapshot/flush/account/item", nil)
 	snapshotFlushAccountSizeMeter = metrics.NewRegisteredMeter("state/snapshot/flush/account/size", nil)
@@ -877,3 +877,7 @@ func (t *Tree) Size() (diffs common.StorageSize, buf common.StorageSize) {
 	}
 	return size, 0
 }
+
+// expDecaySample is the sample of the histograms above, built when one is
+// registered: a process that registers none (a zkVM guest) never builds it.
+func expDecaySample() metrics.Sample { return metrics.NewExpDecaySample(1028, 0.015) }
