@@ -16,6 +16,7 @@ import (
 
 // TestLoggingWithVmodule checks that vmodule works.
 func TestLoggingWithVmodule(t *testing.T) {
+	skipWithoutVmodule(t)
 	out := new(bytes.Buffer)
 	glog := NewGlogHandler(NewTerminalHandlerWithLevel(out, LevelTrace, false))
 	glog.Verbosity(LevelCrit)
@@ -35,6 +36,7 @@ func TestLoggingWithVmodule(t *testing.T) {
 
 // TestLoggingWithVmoduleDowngrade checks that vmodule can be downgraded.
 func TestLoggingWithVmoduleDowngrade(t *testing.T) {
+	skipWithoutVmodule(t)
 	out := new(bytes.Buffer)
 	glog := NewGlogHandler(NewTerminalHandlerWithLevel(out, LevelTrace, false))
 	glog.Verbosity(LevelTrace) // Allow all logs globally

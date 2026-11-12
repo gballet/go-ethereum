@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -57,8 +56,13 @@ func NewGlogHandler(origin slog.Handler) *GlogHandler {
 // pattern contains a filter for the Vmodule option, holding a verbosity level
 // and a file pattern to match.
 type pattern struct {
-	pattern *regexp.Regexp
+	pattern fileMatcher
 	level   slog.Level
+}
+
+// fileMatcher matches a callsite's file path against a Vmodule rule.
+type fileMatcher interface {
+	MatchString(file string) bool
 }
 
 // Verbosity sets the glog verbosity ceiling. The verbosity of individual packages
@@ -114,22 +118,7 @@ func (h *GlogHandler) Vmodule(ruleset string) error {
 		if level == LevelCrit {
 			continue // Ignore. It's harmless but no point in paying the overhead.
 		}
-		// Compile the rule pattern into a regular expression
-		matcher := ".*"
-		for _, comp := range strings.Split(parts[0], "/") {
-			if comp == "*" {
-				matcher += "(/.*)?"
-			} else if comp != "" {
-				matcher += "/" + regexp.QuoteMeta(comp)
-			}
-		}
-		if !strings.HasSuffix(parts[0], ".go") {
-			matcher += "/[^/]+\\.go"
-		}
-		matcher = matcher + "$"
-
-		re, _ := regexp.Compile(matcher)
-		filter = append(filter, pattern{re, level})
+		filter = append(filter, pattern{compileFilePattern(parts[0]), level})
 	}
 
 	// Swap out the vmodule pattern for the new filter system
