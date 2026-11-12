@@ -23,6 +23,11 @@ import (
 // LookupInstructionSet returns the instruction set for the fork configured by
 // the rules.
 func LookupInstructionSet(rules params.Rules) (JumpTable, error) {
+	table, err := lookupInstructionSet(rules)
+	return validate(table), err
+}
+
+func lookupInstructionSet(rules params.Rules) (JumpTable, error) {
 	switch {
 	case rules.IsBogota:
 		return newBogotaInstructionSet(), nil

@@ -79,7 +79,7 @@ var (
 // time it is called and returns that same table afterwards.
 func lazyJumpTable(build func() JumpTable) func() *JumpTable {
 	return sync.OnceValue(func() *JumpTable {
-		table := build()
+		table := validate(build())
 		return &table
 	})
 }
@@ -87,6 +87,10 @@ func lazyJumpTable(build func() JumpTable) func() *JumpTable {
 // JumpTable contains the EVM opcodes supported at a given fork.
 type JumpTable [256]*operation
 
+// validate checks the invariants of a finished table: every slot set, and
+// dynamic memory only with dynamic gas. A fork's table is built on its
+// predecessor's, so the check runs once, on the table a caller receives,
+// rather than at every link of that chain.
 func validate(jt JumpTable) JumpTable {
 	for i, op := range jt {
 		if op == nil {
@@ -107,7 +111,7 @@ func validate(jt JumpTable) JumpTable {
 
 func newBogotaInstructionSet() JumpTable {
 	instructionSet := newAmsterdamInstructionSet()
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newAmsterdamInstructionSet() JumpTable {
@@ -115,19 +119,19 @@ func newAmsterdamInstructionSet() JumpTable {
 	enable7843(&instructionSet)        // EIP-7843 (SLOTNUM opcode)
 	enable8024(&instructionSet)        // EIP-8024 (Backward compatible SWAPN, DUPN, EXCHANGE)
 	enable8037And8038(&instructionSet) // EIP-8037 (state-gas metering) + EIP-8038 (state-access repricing)
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newOsakaInstructionSet() JumpTable {
 	instructionSet := newPragueInstructionSet()
 	enable7939(&instructionSet) // EIP-7939 (CLZ opcode)
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newPragueInstructionSet() JumpTable {
 	instructionSet := newCancunInstructionSet()
 	enable7702(&instructionSet) // EIP-7702 Setcode transaction type
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newCancunInstructionSet() JumpTable {
@@ -137,7 +141,7 @@ func newCancunInstructionSet() JumpTable {
 	enable1153(&instructionSet) // EIP-1153 "Transient Storage"
 	enable5656(&instructionSet) // EIP-5656 (MCOPY opcode)
 	enable6780(&instructionSet) // EIP-6780 SELFDESTRUCT only in same transaction
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newShanghaiInstructionSet() JumpTable {
@@ -145,7 +149,7 @@ func newShanghaiInstructionSet() JumpTable {
 	enable3855(&instructionSet) // PUSH0 instruction
 	enable3860(&instructionSet) // Limit and meter initcode
 
-	return validate(instructionSet)
+	return instructionSet
 }
 
 func newMergeInstructionSet() JumpTable {
@@ -156,7 +160,7 @@ func newMergeInstructionSet() JumpTable {
 		minStack:    minStack(0, 1),
 		maxStack:    maxStack(0, 1),
 	}
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newLondonInstructionSet returns the frontier, homestead, byzantium,
@@ -165,7 +169,7 @@ func newLondonInstructionSet() JumpTable {
 	instructionSet := newBerlinInstructionSet()
 	enable3529(&instructionSet) // EIP-3529: Reduction in refunds https://eips.ethereum.org/EIPS/eip-3529
 	enable3198(&instructionSet) // Base fee opcode https://eips.ethereum.org/EIPS/eip-3198
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newBerlinInstructionSet returns the frontier, homestead, byzantium,
@@ -173,7 +177,7 @@ func newLondonInstructionSet() JumpTable {
 func newBerlinInstructionSet() JumpTable {
 	instructionSet := newIstanbulInstructionSet()
 	enable2929(&instructionSet) // Gas cost increases for state access opcodes https://eips.ethereum.org/EIPS/eip-2929
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newIstanbulInstructionSet returns the frontier, homestead, byzantium,
@@ -185,7 +189,7 @@ func newIstanbulInstructionSet() JumpTable {
 	enable1884(&instructionSet) // Reprice reader opcodes - https://eips.ethereum.org/EIPS/eip-1884
 	enable2200(&instructionSet) // Net metered SSTORE - https://eips.ethereum.org/EIPS/eip-2200
 
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newConstantinopleInstructionSet returns the frontier, homestead,
@@ -224,7 +228,7 @@ func newConstantinopleInstructionSet() JumpTable {
 		maxStack:    maxStack(4, 1),
 		memorySize:  memoryCreate2,
 	}
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newByzantiumInstructionSet returns the frontier, homestead and
@@ -260,14 +264,14 @@ func newByzantiumInstructionSet() JumpTable {
 		maxStack:   maxStack(2, 0),
 		memorySize: memoryRevert,
 	}
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // EIP 158 a.k.a Spurious Dragon
 func newSpuriousDragonInstructionSet() JumpTable {
 	instructionSet := newTangerineWhistleInstructionSet()
 	instructionSet[EXP].dynamicGas = gasExpEIP158
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // EIP 150 a.k.a Tangerine Whistle
@@ -280,7 +284,7 @@ func newTangerineWhistleInstructionSet() JumpTable {
 	instructionSet[CALL].constantGas = params.CallGasEIP150
 	instructionSet[CALLCODE].constantGas = params.CallGasEIP150
 	instructionSet[DELEGATECALL].constantGas = params.CallGasEIP150
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newHomesteadInstructionSet returns the frontier and homestead
@@ -295,7 +299,7 @@ func newHomesteadInstructionSet() JumpTable {
 		maxStack:    maxStack(6, 1),
 		memorySize:  memoryDelegateCall,
 	}
-	return validate(instructionSet)
+	return instructionSet
 }
 
 // newFrontierInstructionSet returns the frontier instructions
@@ -1119,7 +1123,7 @@ func newFrontierInstructionSet() JumpTable {
 		}
 		tbl[i] = &ops[i]
 	}
-	return validate(tbl)
+	return tbl
 }
 
 func copyJumpTable(source *JumpTable) *JumpTable {
