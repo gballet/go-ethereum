@@ -109,11 +109,6 @@ func decodeExtWitness(enc []byte) (*stateless.ExtWitness, error) {
 		if items, rest, err = rlp.SplitList(rest); err != nil {
 			return nil, fmt.Errorf("witness field %d: %w", i+1, err)
 		}
-		n, err := rlp.CountValues(items)
-		if err != nil {
-			return nil, err
-		}
-		*field = make([]hexutil.Bytes, 0, n)
 		for len(items) > 0 {
 			var item []byte
 			if item, items, err = rlp.SplitString(items); err != nil {
