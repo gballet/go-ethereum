@@ -148,6 +148,12 @@ func (t *PrevalueTracer) Put(path []byte, val []byte) {
 		t.data[string(path)] = val
 		return
 	}
+	if t.entries == nil {
+		// Sized for the nodes along a few paths, so that the first resolves
+		// do not regrow the slices at every step.
+		t.entries = make([]prevalueEntry, 0, 32)
+		t.paths = make([]byte, 0, 1024)
+	}
 	start := len(t.paths)
 	t.paths = append(t.paths, path...)
 	t.entries = append(t.entries, prevalueEntry{start, len(t.paths), val})
