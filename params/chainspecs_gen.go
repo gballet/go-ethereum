@@ -198,6 +198,8 @@ var chainSpecs = map[string]*ChainConfig{
 	},
 }
 
+var chainSpecWords [61]big.Word
+
 var chainSpecBigs = func() (bigs [61]big.Int) {
 	for i, v := range [...]uint64{
 		1,
@@ -262,7 +264,11 @@ var chainSpecBigs = func() (bigs [61]big.Int) {
 		1735371,
 		17000000000000000,
 	} {
-		bigs[i].SetUint64(v)
+		if chainSpecWords[i] = big.Word(v); uint64(chainSpecWords[i]) == v {
+			bigs[i].SetBits(chainSpecWords[i : i+1])
+		} else {
+			bigs[i].SetUint64(v)
+		}
 	}
 	return bigs
 }()

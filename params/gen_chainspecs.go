@@ -75,15 +75,22 @@ func main() {
 	}
 	out.WriteString("}\n\n")
 	// The numbers the specs point to. A big.Int has no literal form; the array
-	// is set from the values below, once, without an allocation per number
-	// (values beyond uint64 stay a parse).
+	// is set once from the words below, which it uses as its storage, so that
+	// no number allocates (values beyond uint64 stay a parse). A word is 32
+	// bits on some platforms: a value that does not fit one is set the slow
+	// way there.
+	fmt.Fprintf(&out, "var chainSpecWords [%d]big.Word\n\n", len(bigs))
 	fmt.Fprintf(&out, "var chainSpecBigs = func() (bigs [%d]big.Int) {\n", len(bigs))
 	out.WriteString("\tfor i, v := range [...]uint64{\n")
 	for _, b := range bigs {
 		fmt.Fprintf(&out, "\t\t%d,\n", b)
 	}
 	out.WriteString("\t} {\n")
-	out.WriteString("\t\tbigs[i].SetUint64(v)\n")
+	out.WriteString("\t\tif chainSpecWords[i] = big.Word(v); uint64(chainSpecWords[i]) == v {\n")
+	out.WriteString("\t\t\tbigs[i].SetBits(chainSpecWords[i : i+1])\n")
+	out.WriteString("\t\t} else {\n")
+	out.WriteString("\t\t\tbigs[i].SetUint64(v)\n")
+	out.WriteString("\t\t}\n")
 	out.WriteString("\t}\n")
 	out.WriteString("\treturn bigs\n")
 	out.WriteString("}()\n\n")
