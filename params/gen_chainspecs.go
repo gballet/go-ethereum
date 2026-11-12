@@ -55,6 +55,8 @@ func main() {
 	out.WriteString("package params\n\n")
 	out.WriteString("import (\n\t\"math/big\"\n\n\t\"github.com/ethereum/go-ethereum/common\"\n)\n\n")
 	out.WriteString("// The chain specs of chainspecs/*.json as literals (see readChainSpec).\n")
+	out.WriteString("// The uint64 values point into the array below, so that building the specs\n")
+	out.WriteString("// allocates less: a process pays for every allocation at package init.\n")
 	out.WriteString("var chainSpecs = map[string]*ChainConfig{\n")
 	for _, name := range names {
 		data, err := os.ReadFile("chainspecs/" + name + ".json")
@@ -71,6 +73,13 @@ func main() {
 		writeStruct(&out, reflect.ValueOf(spec).Elem(), 1, false)
 		out.WriteString(",\n")
 	}
+	out.WriteString("}\n\n")
+	// The uint64 values the specs point to; a big.Int has no literal form, so
+	// those stay big.NewInt (or a parse, beyond int64).
+	out.WriteString("var chainSpecUint64s = [...]uint64{\n")
+	for _, u := range uint64s {
+		fmt.Fprintf(&out, "\t%d,\n", u)
+	}
 	out.WriteString("}\n")
 
 	src, err := format.Source(out.Bytes())
@@ -85,6 +94,9 @@ func main() {
 var (
 	bigIntType  = reflect.TypeOf((*big.Int)(nil))
 	addressType = reflect.TypeOf(common.Address{})
+
+	// The uint64 values of every spec, in the order the literals reference them.
+	uint64s []uint64
 )
 
 // writeValue writes v as a Go expression that evaluates to the same value a
@@ -106,7 +118,8 @@ func writeValue(out *bytes.Buffer, v reflect.Value, depth int) {
 			out.WriteString("&")
 			writeValue(out, v.Elem(), depth)
 		case reflect.Uint64:
-			fmt.Fprintf(out, "newUint64(%d)", v.Elem().Uint())
+			fmt.Fprintf(out, "&chainSpecUint64s[%d]", len(uint64s))
+			uint64s = append(uint64s, v.Elem().Uint())
 		default:
 			panic(fmt.Sprintf("unsupported pointer type %s", v.Type()))
 		}

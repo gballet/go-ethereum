@@ -24,6 +24,7 @@ import (
 )
 
 //go:generate go run gen_chainspecs.go
+//go:generate go run gen_system_codes.go
 
 // The chain specs are the JSON files under chainspecs/, kept as the source of
 // truth, and used in the form of the Go literals gen_chainspecs.go generates
@@ -61,6 +62,8 @@ func decodeChainSpec(filename string) *ChainConfig {
 	return spec
 }
 
+var BloatnetChainConfig = readChainSpec("chainspecs/bloatnet.json")
+
 // mustParseBig is for the generated literals of values beyond int64.
 func mustParseBig(s string) *big.Int {
 	v, ok := new(big.Int).SetString(s, 10)
@@ -69,5 +72,3 @@ func mustParseBig(s string) *big.Int {
 	}
 	return v
 }
-
-var BloatnetChainConfig = readChainSpec("chainspecs/bloatnet.json")
