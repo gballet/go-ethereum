@@ -18,10 +18,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/stateless"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -34,29 +37,92 @@ import (
 type Payload struct {
 	ChainID uint64
 	Block   *types.Block
-	Witness *stateless.Witness
+	Witness *stateless.ExtWitness
 }
 
-// DecodeRLP decodes the payload without going through rlp's reflection-based
-// type cache, whose construction a zkVM guest pays for on every run.
-func (p *Payload) DecodeRLP(s *rlp.Stream) error {
-	if _, err := s.List(); err != nil {
-		return err
-	}
-	chainID, err := s.Uint64()
+// decodePayload decodes the RLP payload. It avoids rlp's reflection-based type
+// cache (which a zkVM guest would build on every run) and, for the witness,
+// the stream decoder's copy of every value: the headers decode through their
+// generated decoder, the codes and trie nodes are slices of the input, which
+// is never written to again.
+func decodePayload(input []byte) (*Payload, error) {
+	list, _, err := rlp.SplitList(input)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	chainID, rest, err := rlp.SplitUint64(list)
+	if err != nil {
+		return nil, err
+	}
+	// The block (header, transactions, uncles, withdrawals) keeps the stream
+	// decoder: its types have generated decoders, and it is small.
+	blockStart := len(list) - len(rest)
+	_, _, afterBlock, err := rlp.Split(rest)
+	if err != nil {
+		return nil, err
 	}
 	block := new(types.Block)
-	if err := block.DecodeRLP(s); err != nil {
-		return err
+	if err := rlp.DecodeBytes(list[blockStart:len(list)-len(afterBlock)], block); err != nil {
+		return nil, err
 	}
-	witness := new(stateless.Witness)
-	if err := witness.DecodeRLP(s); err != nil {
-		return err
+	witness, err := decodeExtWitness(afterBlock)
+	if err != nil {
+		return nil, err
 	}
-	p.ChainID, p.Block, p.Witness = chainID, block, witness
-	return s.ListEnd()
+	return &Payload{ChainID: chainID, Block: block, Witness: witness}, nil
+}
+
+// decodeExtWitness decodes [headers, codes, state, keys] with the byte strings
+// as slices of enc.
+func decodeExtWitness(enc []byte) (*stateless.ExtWitness, error) {
+	list, _, err := rlp.SplitList(enc)
+	if err != nil {
+		return nil, err
+	}
+	headersEnc, rest, err := rlp.SplitList(list)
+	if err != nil {
+		return nil, err
+	}
+	w := new(stateless.ExtWitness)
+	for len(headersEnc) > 0 {
+		var after []byte
+		if _, _, after, err = rlp.Split(headersEnc); err != nil {
+			return nil, err
+		}
+		header := new(types.Header)
+		if err := rlp.DecodeBytes(headersEnc[:len(headersEnc)-len(after)], header); err != nil {
+			return nil, err
+		}
+		w.Headers = append(w.Headers, header)
+		headersEnc = after
+	}
+	if len(w.Headers) == 0 {
+		return nil, errors.New("witness must contain at least one header")
+	}
+	// Headers newest first, as Witness.FromExtWitness orders them: Root is
+	// the first one's.
+	slices.SortFunc(w.Headers, func(a, b *types.Header) int {
+		return b.Number.Cmp(a.Number)
+	})
+	for i, field := range []*[]hexutil.Bytes{&w.Codes, &w.State, &w.Keys} {
+		var items []byte
+		if items, rest, err = rlp.SplitList(rest); err != nil {
+			return nil, fmt.Errorf("witness field %d: %w", i+1, err)
+		}
+		n, err := rlp.CountValues(items)
+		if err != nil {
+			return nil, err
+		}
+		*field = make([]hexutil.Bytes, 0, n)
+		for len(items) > 0 {
+			var item []byte
+			if item, items, err = rlp.SplitString(items); err != nil {
+				return nil, err
+			}
+			*field = append(*field, item)
+		}
+	}
+	return w, nil
 }
 
 func init() {
@@ -66,8 +132,11 @@ func init() {
 func main() {
 	growStack()
 	input := getInput()
-	var payload Payload
-	rlp.DecodeBytes(input, &payload)
+	payload, err := decodePayload(input)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to decode the payload: %v\n", err)
+		os.Exit(14)
+	}
 
 	chainConfig, err := getChainConfig(payload.ChainID)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
 )
@@ -40,39 +41,66 @@ var errNotFound = errors.New("not found")
 //
 // Acceleration structures built would need to explicitly validate the witness.
 func (w *Witness) MakeHashDB() ethdb.Database {
-	var (
-		db = &hashDB{
-			Database: rawdb.NewMemoryDatabase(),
-			nodes:    make(map[common.Hash][]byte, len(w.State)),
-		}
-		hasher = crypto.NewKeccakState()
-		hash   = make([]byte, 32)
-	)
-	// Inject all the "block hashes" (i.e. headers) into the ephemeral database
-	for _, header := range w.Headers {
-		rawdb.WriteHeader(db, header)
-	}
-	// Inject all the bytecodes into the ephemeral database
+	db := newHashDB(w.Headers, len(w.State))
 	for code := range w.Codes {
-		blob := bytesOf(code)
-
-		hasher.Reset()
-		hasher.Write(blob)
-		hasher.Read(hash)
-
-		rawdb.WriteCode(db, common.BytesToHash(hash), blob)
+		db.addCode(bytesOf(code))
 	}
-	// Inject all the MPT trie nodes into the ephemeral database
 	for node := range w.State {
-		blob := bytesOf(node)
-
-		hasher.Reset()
-		hasher.Write(blob)
-		hasher.Read(hash)
-
-		db.nodes[common.BytesToHash(hash)] = blob
+		db.addNode(bytesOf(node))
 	}
 	return db
+}
+
+// MakeHashDB imports the tries, codes and block hashes of the external witness
+// into a new hash-based memory db, as Witness.MakeHashDB does, straight from
+// the decoded slices: a verifier has no use for the sets a Witness keeps.
+func (w *ExtWitness) MakeHashDB() ethdb.Database {
+	db := newHashDB(w.Headers, len(w.State))
+	for _, code := range w.Codes {
+		db.addCode(code)
+	}
+	for _, node := range w.State {
+		db.addNode(node)
+	}
+	return db
+}
+
+// Root returns the state root the witness starts from: that of its first
+// header. The headers must be sorted, newest first (see FromExtWitness).
+func (w *ExtWitness) Root() common.Hash {
+	return w.Headers[0].Root
+}
+
+// newHashDB returns a hash db holding the headers, ready for the codes and
+// nodes.
+func newHashDB(headers []*types.Header, nodes int) *hashDB {
+	db := &hashDB{
+		Database: rawdb.NewMemoryDatabase(),
+		nodes:    make(map[common.Hash][]byte, nodes),
+		hasher:   crypto.NewKeccakState(),
+	}
+	// Inject all the "block hashes" (i.e. headers) into the ephemeral database
+	for _, header := range headers {
+		rawdb.WriteHeader(db, header)
+	}
+	return db
+}
+
+// addCode stores a bytecode under its hash.
+func (db *hashDB) addCode(blob []byte) {
+	rawdb.WriteCode(db, db.hash(blob), blob)
+}
+
+// addNode stores a trie node under its hash, without copying it.
+func (db *hashDB) addNode(blob []byte) {
+	db.nodes[db.hash(blob)] = blob
+}
+
+func (db *hashDB) hash(blob []byte) (h common.Hash) {
+	db.hasher.Reset()
+	db.hasher.Write(blob)
+	db.hasher.Read(h[:])
+	return h
 }
 
 // bytesOf views a witness string as bytes without copying: the witness is
@@ -90,7 +118,8 @@ func bytesOf(s string) []byte {
 // no other key is.
 type hashDB struct {
 	ethdb.Database
-	nodes map[common.Hash][]byte
+	nodes  map[common.Hash][]byte
+	hasher crypto.KeccakState
 }
 
 // LegacyTrieNode implements rawdb.LegacyTrieNodeReader.
