@@ -216,7 +216,8 @@ var (
 // computing them once.
 func precompiledAddresses(set func() *PrecompiledContracts) func() []common.Address {
 	return sync.OnceValue(func() []common.Address {
-		return slices.Collect(maps.Keys(*set()))
+		s := *set()
+		return slices.AppendSeq(make([]common.Address, 0, len(s)), maps.Keys(s))
 	})
 }
 
