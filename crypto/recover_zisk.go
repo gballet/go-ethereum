@@ -25,7 +25,6 @@ import (
 	"math/big"
 
 	zkvm "github.com/0xPolygonHermez/zisk/ziskasm/lang/go"
-	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
 // Signature recovery and verification by the ZisK zkVM's secp256k1 routines
@@ -73,17 +72,25 @@ func VerifySignature(pubkey, hash, signature []byte) bool {
 		return false
 	}
 	// Reject malleable signatures, as libsecp256k1 does.
-	var s secp256k1.ModNScalar
-	if s.SetByteSlice(signature[32:]) || s.IsOverHalfOrder() {
+	if s := new(big.Int).SetBytes(signature[32:]); s.Cmp(secp256k1halfN) > 0 {
 		return false
 	}
-	key, err := secp256k1.ParsePubKey(pubkey)
+	var key *ecdsa.PublicKey
+	var err error
+	switch len(pubkey) {
+	case 33:
+		key, err = DecompressPubkey(pubkey)
+	case 65:
+		key, err = UnmarshalPubkey(pubkey)
+	default:
+		return false
+	}
 	if err != nil {
 		return false
 	}
 	var xy [64]byte
-	key.X().FillBytes(xy[:32])
-	key.Y().FillBytes(xy[32:])
+	key.X.FillBytes(xy[:32])
+	key.Y.FillBytes(xy[32:])
 	ok, err := zkvm.Secp256k1Verify((*[32]byte)(hash), (*[64]byte)(signature), &xy)
 	return err == nil && ok
 }
