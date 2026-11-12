@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
@@ -30,10 +31,15 @@ import (
 	"github.com/ethereum/go-ethereum/trie"
 )
 
-var accountTrieLeavesAtDepth [16]*metrics.Counter
-var storageTrieLeavesAtDepth [16]*metrics.Counter
+// The per-depth leaf counters, registered when the first stats are reported:
+// a process that builds no witness never names them.
+var (
+	accountTrieLeavesAtDepth [16]*metrics.Counter
+	storageTrieLeavesAtDepth [16]*metrics.Counter
+	leavesAtDepthOnce        sync.Once
+)
 
-func init() {
+func registerLeavesAtDepth() {
 	for i := 0; i < 16; i++ {
 		accountTrieLeavesAtDepth[i] = metrics.NewRegisteredCounter("witness/trie/account/leaves/depth_"+strconv.Itoa(i), nil)
 		storageTrieLeavesAtDepth[i] = metrics.NewRegisteredCounter("witness/trie/storage/leaves/depth_"+strconv.Itoa(i), nil)
@@ -109,6 +115,7 @@ func (s *WitnessStats) ReportMetrics(blockNumber uint64) {
 	log.Info("Account trie depth stats", "block", blockNumber, "leavesAtDepth", string(accountLeavesJSON))
 	log.Info("Storage trie depth stats", "block", blockNumber, "leavesAtDepth", string(storageLeavesJSON))
 
+	leavesAtDepthOnce.Do(registerLeavesAtDepth)
 	for i := 0; i < len(accountTrieLeavesAtDepth); i++ {
 		accountTrieLeavesAtDepth[i].Inc(accountTrieLeaves[i])
 		storageTrieLeavesAtDepth[i].Inc(storageTrieLeaves[i])
