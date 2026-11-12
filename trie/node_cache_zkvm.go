@@ -70,19 +70,21 @@ func resolveNode(hash hashNode, blob []byte) (node, error) {
 func copyDecoded(n node) node {
 	switch n := n.(type) {
 	case *fullNode:
-		cpy := *n
+		cpy := newFullNode()
+		*cpy = *n
 		for i, child := range &cpy.Children {
 			if embedded(child) {
 				cpy.Children[i] = copyNode(child)
 			}
 		}
-		return &cpy
+		return cpy
 	case *shortNode:
-		cpy := *n
+		cpy := newShortNode()
+		*cpy = *n
 		if embedded(cpy.Val) {
 			cpy.Val = copyNode(cpy.Val)
 		}
-		return &cpy
+		return cpy
 	default:
 		return n
 	}

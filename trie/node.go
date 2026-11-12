@@ -190,17 +190,22 @@ func decodeShort(hash, elems []byte) (node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid value node: %v", err)
 		}
-		return &shortNode{key, valueNode(val), flag}, nil
+		n := newShortNode()
+		*n = shortNode{key, valueNode(val), flag}
+		return n, nil
 	}
 	r, _, err := decodeRef(rest, nil, 0)
 	if err != nil {
 		return nil, wrapError(err, "val")
 	}
-	return &shortNode{key, r, flag}, nil
+	n := newShortNode()
+	*n = shortNode{key, r, flag}
+	return n, nil
 }
 
 func decodeFull(hash, elems []byte) (*fullNode, error) {
-	n := &fullNode{flags: nodeFlag{hash: hash}}
+	n := newFullNode()
+	n.flags = nodeFlag{hash: hash}
 	var refs childRefs
 	for i := 0; i < 16; i++ {
 		cld, rest, err := decodeRef(elems, &refs, i)

@@ -35,7 +35,7 @@ type childRefs struct {
 
 func (c *childRefs) ref(i int, val []byte) node {
 	if c.refs == nil {
-		c.refs = new([16]hashNode)
+		c.refs = newChildRefs()
 	}
 	c.refs[i] = hashNode(val)
 	return boxHashNode(&c.refs[i])
