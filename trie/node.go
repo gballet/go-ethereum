@@ -234,10 +234,30 @@ func decodeFull(hash, elems []byte) (*fullNode, error) {
 
 const hashLen = len(common.Hash{})
 
+// hashRef boxes a hash reference, through refs when it is a full node's.
+func hashRef(hash []byte, refs *childRefs, i int) node {
+	if refs != nil {
+		return refs.ref(i, hash)
+	}
+	return hashNode(hash)
+}
+
 // decodeRef decodes a child reference. A hash reference of child i of a full
 // node is boxed through refs (see childRefs); refs is nil for a short node's
 // child.
 func decodeRef(buf []byte, refs *childRefs, i int) (node, []byte, error) {
+	// Nearly every reference is an empty slot or a hash; those two need no
+	// general RLP split.
+	if len(buf) > 0 {
+		switch buf[0] {
+		case 0x80: // the empty string
+			return nil, buf[1:], nil
+		case byte(0x80 + hashLen): // a 32-byte string
+			if len(buf) > hashLen {
+				return hashRef(buf[1:hashLen+1], refs, i), buf[hashLen+1:], nil
+			}
+		}
+	}
 	kind, val, rest, err := rlp.Split(buf)
 	if err != nil {
 		return nil, buf, err
@@ -258,10 +278,7 @@ func decodeRef(buf []byte, refs *childRefs, i int) (node, []byte, error) {
 		// empty node
 		return nil, rest, nil
 	case kind == rlp.String && len(val) == 32:
-		if refs != nil {
-			return refs.ref(i, val), rest, nil
-		}
-		return hashNode(val), rest, nil
+		return hashRef(val, refs, i), rest, nil
 	default:
 		return nil, nil, fmt.Errorf("invalid RLP string size %d (want 0 or 32)", len(val))
 	}
