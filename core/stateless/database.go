@@ -97,11 +97,11 @@ func (db *hashDB) addNode(blob []byte) {
 	db.nodes.Put(db.hash(blob), blob)
 }
 
-func (db *hashDB) hash(blob []byte) (h common.Hash) {
+func (db *hashDB) hash(blob []byte) common.Hash {
 	db.hasher.Reset()
 	db.hasher.Write(blob)
-	db.hasher.Read(h[:])
-	return h
+	db.hasher.Read(db.digest[:])
+	return db.digest
 }
 
 // bytesOf views a witness string as bytes without copying: the witness is
@@ -121,6 +121,7 @@ type hashDB struct {
 	ethdb.Database
 	nodes  *hashtable.Table[[]byte]
 	hasher crypto.KeccakState
+	digest common.Hash // the hasher reads into it: a local would escape to the heap
 }
 
 // LegacyTrieNode implements rawdb.LegacyTrieNodeReader.
