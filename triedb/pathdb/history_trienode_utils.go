@@ -22,6 +22,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // commonPrefixLen returns the length of the common prefix shared by a and b.
@@ -137,6 +138,9 @@ type indexScheme struct {
 	bitmaps map[int]int
 }
 
+// The two index schemes, built on first use: a process that never reads or
+// writes trie node history (a stateless verifier) does not pay for them at
+// package init.
 var (
 	// Account trie is split into chunks like this:
 	//
@@ -159,7 +163,7 @@ var (
 	// chunk-level 0            [ 0 ]                        1 node
 	// chunk-level 1        [ 1 ] … [ 16 ]                  16 nodes
 	// chunk-level 2     [ 17 ] … … [ 272 ]                256 nodes
-	accountIndexScheme = newIndexScheme(true)
+	accountIndexScheme = sync.OnceValue(func() *indexScheme { return newIndexScheme(true) })
 
 	// Storage trie is split into chunks like this: (3 levels per chunk)
 	//
@@ -173,7 +177,7 @@ var (
 	// chunk-level 0            [ 0 ]                        1 node
 	// chunk-level 1        [ 1 ] … [ 16 ]                  16 nodes
 	// chunk-level 2     [ 17 ] … … [ 272 ]                256 nodes
-	storageIndexScheme = newIndexScheme(false)
+	storageIndexScheme = sync.OnceValue(func() *indexScheme { return newIndexScheme(false) })
 )
 
 // newIndexScheme initializes the index scheme.

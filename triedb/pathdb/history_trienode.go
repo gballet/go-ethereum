@@ -178,9 +178,9 @@ func (h *trienodeHistory) forEach() iter.Seq[indexElem] {
 				indexes = make(map[string]map[uint16]struct{})
 			)
 			if owner == (common.Hash{}) {
-				scheme = accountIndexScheme
+				scheme = accountIndexScheme()
 			} else {
-				scheme = storageIndexScheme
+				scheme = storageIndexScheme()
 			}
 			for _, leaf := range findLeafPaths(paths) {
 				chunks, ids := scheme.splitPath(leaf)

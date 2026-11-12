@@ -129,9 +129,9 @@ func (ident stateIdent) bloomSize() int {
 	if ident.typ == typeStorage {
 		return 0
 	}
-	scheme := accountIndexScheme
+	scheme := accountIndexScheme()
 	if ident.addressHash != (common.Hash{}) {
-		scheme = storageIndexScheme
+		scheme = storageIndexScheme()
 	}
 	return scheme.getBitmapSize(len(ident.path))
 }

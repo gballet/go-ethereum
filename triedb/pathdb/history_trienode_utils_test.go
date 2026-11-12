@@ -288,7 +288,7 @@ func TestSplitAccountPath(t *testing.T) {
 		},
 	}
 	for _, suite := range suites {
-		prefix, id := accountIndexScheme.splitPath(suite.input)
+		prefix, id := accountIndexScheme().splitPath(suite.input)
 		if !reflect.DeepEqual(prefix, suite.expPrefix) {
 			t.Fatalf("Unexpected prefix for %v: got %v, want %v", suite.input, prefix, suite.expPrefix)
 		}
@@ -470,7 +470,7 @@ func TestSplitStoragePath(t *testing.T) {
 		},
 	}
 	for i, suite := range suites {
-		prefix, id := storageIndexScheme.splitPath(suite.input)
+		prefix, id := storageIndexScheme().splitPath(suite.input)
 		if !reflect.DeepEqual(prefix, suite.expPrefix) {
 			t.Fatalf("Test %d, unexpected prefix for %v: got %v, want %v", i, suite.input, prefix, suite.expPrefix)
 		}

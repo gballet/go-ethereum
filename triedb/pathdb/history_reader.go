@@ -430,9 +430,9 @@ func (r *trienodeReader) read(state stateIdent, stateID uint64, lastID uint64, l
 		it     HistoryIndexIterator
 	)
 	if state.addressHash == (common.Hash{}) {
-		scheme = accountIndexScheme
+		scheme = accountIndexScheme()
 	} else {
-		scheme = storageIndexScheme
+		scheme = storageIndexScheme()
 	}
 	if state.addressHash == (common.Hash{}) && state.path == "" {
 		it = newSeqIter(lastID)
