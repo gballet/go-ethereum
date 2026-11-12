@@ -72,6 +72,38 @@ func decodePayload(input []byte) (*Payload, error) {
 	return &Payload{ChainID: chainID, Block: block, Witness: witness}, nil
 }
 
+// countStrings returns the number of RLP strings in items, counting by their
+// headers alone (the split that follows validates them); any other content
+// counts as one, which only mis-sizes the slice.
+func countStrings(items []byte) (n int) {
+	for len(items) > 0 {
+		n++
+		size := 1
+		switch b := items[0]; {
+		case b < 0x80:
+		case b < 0xb8:
+			size += int(b - 0x80)
+		case b < 0xc0:
+			ll := int(b - 0xb7)
+			if len(items) < 1+ll {
+				return n
+			}
+			l := 0
+			for _, d := range items[1 : 1+ll] {
+				l = l<<8 | int(d)
+			}
+			size = 1 + ll + l // header, length, content
+		default:
+			return n
+		}
+		if size > len(items) {
+			return n
+		}
+		items = items[size:]
+	}
+	return n
+}
+
 // decodeExtWitness decodes [headers, codes, state, keys] with the byte strings
 // as slices of enc.
 func decodeExtWitness(enc []byte) (*stateless.ExtWitness, error) {
@@ -109,6 +141,7 @@ func decodeExtWitness(enc []byte) (*stateless.ExtWitness, error) {
 		if items, rest, err = rlp.SplitList(rest); err != nil {
 			return nil, fmt.Errorf("witness field %d: %w", i+1, err)
 		}
+		*field = make([]hexutil.Bytes, 0, countStrings(items))
 		for len(items) > 0 {
 			var item []byte
 			if item, items, err = rlp.SplitString(items); err != nil {
