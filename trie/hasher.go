@@ -29,6 +29,7 @@ import (
 type hasher struct {
 	sha      crypto.KeccakState
 	tmp      []byte // the last node encoded, by the encoders of node_enc.go
+	hashes   []byte // room for the hashes hashData returns, 32 bytes each
 	parallel bool   // Whether to use parallel threads when hashing
 }
 
@@ -170,7 +171,13 @@ func (h *hasher) encodeFullNode(n *fullNode) []byte {
 // hashData hashes the provided data. It is safe to modify the returned slice after
 // the function returns.
 func (h *hasher) hashData(data []byte) []byte {
-	n := make([]byte, 32)
+	// The hashes are cut from one allocation at a time: a node's hash
+	// outlives the hasher, and each would otherwise be an allocation.
+	if len(h.hashes) < 32 {
+		h.hashes = make([]byte, 32*32)
+	}
+	n := h.hashes[:32:32]
+	h.hashes = h.hashes[32:]
 	h.sha.Reset()
 	h.sha.Write(data)
 	h.sha.Read(n)
