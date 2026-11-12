@@ -106,9 +106,7 @@ func makeTestLeafNode(small bool) []byte {
 	} else {
 		l.Val = testrand.Bytes(32)
 	}
-	buf := rlp.NewEncoderBuffer(nil)
-	l.encode(buf)
-	return buf.ToBytes()
+	return l.appendTo(nil)
 }
 
 func makeTestFullNode(small bool) []byte {
@@ -126,9 +124,7 @@ func makeTestFullNode(small bool) []byte {
 		}
 	}
 	n.Children[16] = testrand.Bytes(32) // value
-	buf := rlp.NewEncoderBuffer(nil)
-	n.encode(buf)
-	return buf.ToBytes()
+	return n.appendTo(nil)
 }
 
 func TestEncodeDecodeNodeElements(t *testing.T) {
@@ -167,11 +163,8 @@ func makeTestLeafNodePair() ([]byte, []byte, [][]byte, []int) {
 	na.Val = valA
 	nb.Val = valB
 
-	bufa, bufb := rlp.NewEncoderBuffer(nil), rlp.NewEncoderBuffer(nil)
-	na.encode(bufa)
-	nb.encode(bufb)
 	diff, _ := rlp.EncodeToBytes(valA)
-	return bufa.ToBytes(), bufb.ToBytes(), [][]byte{diff}, []int{1}
+	return na.appendTo(nil), nb.appendTo(nil), [][]byte{diff}, []int{1}
 }
 
 func makeTestFullNodePair() ([]byte, []byte, [][]byte, []int) {
@@ -223,10 +216,7 @@ func makeTestFullNodePair() ([]byte, []byte, [][]byte, []int) {
 	na.Children[16] = nil
 	nb.Children[16] = nil
 
-	bufa, bufb := rlp.NewEncoderBuffer(nil), rlp.NewEncoderBuffer(nil)
-	na.encode(bufa)
-	nb.encode(bufb)
-	return bufa.ToBytes(), bufb.ToBytes(), values, indices
+	return na.appendTo(nil), nb.appendTo(nil), values, indices
 }
 
 func TestNodeDifference(t *testing.T) {
@@ -303,9 +293,7 @@ func TestReassembleFullNode(t *testing.T) {
 			fn.Children[i] = testrand.Bytes(32)
 		}
 	}
-	buf := rlp.NewEncoderBuffer(nil)
-	fn.encode(buf)
-	enc := buf.ToBytes()
+	enc := fn.appendTo(nil)
 
 	// Generate a list of diffs
 	var (
@@ -338,9 +326,7 @@ func TestReassembleFullNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to re-assemble full node %v", err)
 	}
-	buf2 := rlp.NewEncoderBuffer(nil)
-	fn.encode(buf2)
-	enc2 := buf2.ToBytes()
+	enc2 := fn.appendTo(nil)
 	if !reflect.DeepEqual(enc2, reassembled) {
 		t.Fatalf("Unexpected reassembled node")
 	}
@@ -350,9 +336,7 @@ func TestReassembleShortNode(t *testing.T) {
 	var ln leafNodeEncoder
 	ln.Key = hexToCompact(keybytesToHex(testrand.Bytes(10)))
 	ln.Val = testrand.Bytes(10)
-	buf := rlp.NewEncoderBuffer(nil)
-	ln.encode(buf)
-	enc := buf.ToBytes()
+	enc := ln.appendTo(nil)
 
 	// Generate a list of diffs
 	var (
@@ -370,9 +354,7 @@ func TestReassembleShortNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to re-assemble full node %v", err)
 	}
-	buf2 := rlp.NewEncoderBuffer(nil)
-	ln.encode(buf2)
-	enc2 := buf2.ToBytes()
+	enc2 := ln.appendTo(nil)
 	if !reflect.DeepEqual(enc2, reassembled) {
 		t.Fatalf("Unexpected reassembled node")
 	}

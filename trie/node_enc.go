@@ -40,23 +40,6 @@ func (n *fullNode) encode(w rlp.EncoderBuffer) {
 	w.ListEnd(offset)
 }
 
-func (n *fullnodeEncoder) encode(w rlp.EncoderBuffer) {
-	offset := w.List()
-	for i, c := range n.Children {
-		if len(c) == 0 {
-			w.Write(rlp.EmptyString)
-		} else {
-			// valueNode or hashNode
-			if i == 16 || len(c) >= 32 {
-				w.WriteBytes(c)
-			} else {
-				w.Write(c) // rawNode
-			}
-		}
-	}
-	w.ListEnd(offset)
-}
-
 func (n *fullnodeEncoder) reset() {
 	for i, c := range n.Children {
 		if len(c) != 0 {
@@ -76,31 +59,126 @@ func (n *shortNode) encode(w rlp.EncoderBuffer) {
 	w.ListEnd(offset)
 }
 
-func (n *extNodeEncoder) encode(w rlp.EncoderBuffer) {
-	offset := w.List()
-	w.WriteBytes(n.Key)
-
-	if n.Val == nil {
-		w.Write(rlp.EmptyString) // theoretically impossible to happen
-	} else if len(n.Val) < 32 {
-		w.Write(n.Val) // rawNode
-	} else {
-		w.WriteBytes(n.Val) // hashNode
-	}
-	w.ListEnd(offset)
-}
-
-func (n *leafNodeEncoder) encode(w rlp.EncoderBuffer) {
-	offset := w.List()
-	w.WriteBytes(n.Key) // Compact format key
-	w.WriteBytes(n.Val) // Value node, must be non-nil
-	w.ListEnd(offset)
-}
-
 func (n hashNode) encode(w rlp.EncoderBuffer) {
 	w.WriteBytes(n)
 }
 
 func (n valueNode) encode(w rlp.EncoderBuffer) {
 	w.WriteBytes(n)
+}
+
+// The hasher encodes a node whose children are already bytes (hashes, raw
+// embedded nodes, values): the three encoders below append such a node's RLP
+// to a buffer directly, with none of the general encoder's bookkeeping, which
+// per child is several calls and a copy. They write what the encode methods
+// above write.
+
+// appendTo appends the RLP encoding of the full node to b.
+func (n *fullnodeEncoder) appendTo(b []byte) []byte {
+	size := 0
+	for i, c := range n.Children {
+		switch {
+		case len(c) == 0:
+			size++
+		case i == 16 || len(c) >= 32:
+			size += stringSize(c)
+		default:
+			size += len(c) // rawNode
+		}
+	}
+	b = appendListHeader(b, size)
+	for i, c := range n.Children {
+		switch {
+		case len(c) == 0:
+			b = append(b, 0x80)
+		case i == 16 || len(c) >= 32:
+			b = appendString(b, c)
+		default:
+			b = append(b, c...)
+		}
+	}
+	return b
+}
+
+// appendTo appends the RLP encoding of the extension node to b.
+func (n *extNodeEncoder) appendTo(b []byte) []byte {
+	size := stringSize(n.Key)
+	switch {
+	case n.Val == nil:
+		size++
+	case len(n.Val) < 32:
+		size += len(n.Val)
+	default:
+		size += stringSize(n.Val)
+	}
+	b = appendListHeader(b, size)
+	b = appendString(b, n.Key)
+	switch {
+	case n.Val == nil:
+		b = append(b, 0x80) // theoretically impossible to happen
+	case len(n.Val) < 32:
+		b = append(b, n.Val...) // rawNode
+	default:
+		b = appendString(b, n.Val) // hashNode
+	}
+	return b
+}
+
+// appendTo appends the RLP encoding of the leaf node to b.
+func (n *leafNodeEncoder) appendTo(b []byte) []byte {
+	b = appendListHeader(b, stringSize(n.Key)+stringSize(n.Val))
+	b = appendString(b, n.Key)
+	return appendString(b, n.Val)
+}
+
+// stringSize returns the encoded size of s as an RLP string.
+func stringSize(s []byte) int {
+	switch n := len(s); {
+	case n == 1 && s[0] < 0x80:
+		return 1
+	case n < 56:
+		return 1 + n
+	default:
+		return 1 + intSize(uint64(n)) + n
+	}
+}
+
+// appendString appends s as an RLP string.
+func appendString(b, s []byte) []byte {
+	switch n := len(s); {
+	case n == 1 && s[0] < 0x80:
+		return append(b, s[0])
+	case n < 56:
+		b = append(b, 0x80+byte(n))
+	default:
+		b = append(b, 0xb7+byte(intSize(uint64(n))))
+		b = appendInt(b, uint64(n))
+	}
+	return append(b, s...)
+}
+
+// appendListHeader appends the header of an RLP list of size payload bytes.
+func appendListHeader(b []byte, size int) []byte {
+	if size < 56 {
+		return append(b, 0xc0+byte(size))
+	}
+	b = append(b, 0xf7+byte(intSize(uint64(size))))
+	return appendInt(b, uint64(size))
+}
+
+// intSize returns the number of bytes of i's big-endian encoding.
+func intSize(i uint64) int {
+	n := 1
+	for i >>= 8; i != 0; i >>= 8 {
+		n++
+	}
+	return n
+}
+
+// appendInt appends i, big-endian, without leading zeros.
+func appendInt(b []byte, i uint64) []byte {
+	for s := 8 * (intSize(i) - 1); s >= 0; s -= 8 {
+		b = append(b, byte(i>>s))
+	}
+	return b
 }

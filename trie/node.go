@@ -443,9 +443,6 @@ func MountPartitionRoot(blob []byte, n byte) (hash common.Hash, writeBlob []byte
 // children and returns its RLP encoding and 32-byte hash.
 func AssembleBranch(children [17][]byte) ([]byte, common.Hash, error) {
 	fn := &fullnodeEncoder{Children: children}
-	w := rlp.NewEncoderBuffer(nil)
-	fn.encode(w)
-	blob := w.ToBytes()
-	w.Flush()
+	blob := fn.appendTo(nil)
 	return blob, crypto.Keccak256Hash(blob), nil
 }

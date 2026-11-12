@@ -22,25 +22,22 @@ import (
 	"sync"
 
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rlp"
 )
 
 // hasher is a type used for the trie Hash operation. A hasher has some
 // internal preallocated temp space
 type hasher struct {
 	sha      crypto.KeccakState
-	tmp      []byte
-	encbuf   rlp.EncoderBuffer
-	parallel bool // Whether to use parallel threads when hashing
+	tmp      []byte // the last node encoded, by the encoders of node_enc.go
+	parallel bool   // Whether to use parallel threads when hashing
 }
 
 // hasherPool holds pureHashers
 var hasherPool = sync.Pool{
 	New: func() any {
 		return &hasher{
-			tmp:    make([]byte, 0, 550), // cap is as large as a full fullNode.
-			sha:    crypto.NewKeccakState(),
-			encbuf: rlp.NewEncoderBuffer(nil),
+			tmp: make([]byte, 0, 550), // cap is as large as a full fullNode.
+			sha: crypto.NewKeccakState(),
 		}
 	},
 }
@@ -111,15 +108,15 @@ func (h *hasher) encodeShortNode(n *shortNode) []byte {
 		var ln leafNodeEncoder
 		ln.Key = hexToCompact(n.Key)
 		ln.Val = n.Val.(valueNode)
-		ln.encode(h.encbuf)
-		return h.encodedBytes()
+		h.tmp = ln.appendTo(h.tmp[:0])
+		return h.tmp
 	}
 	// Encode extension node
 	var en extNodeEncoder
 	en.Key = hexToCompact(n.Key)
 	en.Val = h.hash(n.Val, false)
-	en.encode(h.encbuf)
-	return h.encodedBytes()
+	h.tmp = en.appendTo(h.tmp[:0])
+	return h.tmp
 }
 
 // fnEncoderPool is the pool for storing shared fullNode encoder to mitigate
@@ -164,25 +161,9 @@ func (h *hasher) encodeFullNode(n *fullNode) []byte {
 	if n.Children[16] != nil {
 		fn.Children[16] = n.Children[16].(valueNode)
 	}
-	fn.encode(h.encbuf)
+	h.tmp = fn.appendTo(h.tmp[:0])
 	fnEncoderPool.Put(fn)
 
-	return h.encodedBytes()
-}
-
-// encodedBytes returns the result of the last encoding operation on h.encbuf.
-// This also resets the encoder buffer.
-//
-// All node encoding must be done like this:
-//
-//	node.encode(h.encbuf)
-//	enc := h.encodedBytes()
-//
-// This convention exists because node.encode can only be inlined/escape-analyzed when
-// called on a concrete receiver type.
-func (h *hasher) encodedBytes() []byte {
-	h.tmp = h.encbuf.AppendToBytes(h.tmp[:0])
-	h.encbuf.Reset(nil)
 	return h.tmp
 }
 

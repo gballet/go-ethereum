@@ -384,8 +384,8 @@ func (t *StackTrie) hash(st *stNode, path []byte) {
 			t.hash(child, append(path, byte(i)))
 			nodes.Children[i] = child.val
 		}
-		nodes.encode(t.h.encbuf)
-		blob = t.h.encodedBytes()
+		t.h.tmp = nodes.appendTo(t.h.tmp[:0])
+		blob = t.h.tmp
 
 		for i, child := range st.children {
 			if child == nil {
@@ -404,8 +404,8 @@ func (t *StackTrie) hash(st *stNode, path []byte) {
 			Key: hexToCompactInPlace(st.key),
 			Val: st.children[0].val,
 		}
-		n.encode(t.h.encbuf)
-		blob = t.h.encodedBytes()
+		t.h.tmp = n.appendTo(t.h.tmp[:0])
+		blob = t.h.tmp
 
 		stPool.Put(st.children[0].reset(t.hashPool)) // Release child back to pool.
 		st.children[0] = nil
@@ -416,8 +416,8 @@ func (t *StackTrie) hash(st *stNode, path []byte) {
 			Key: hexToCompactInPlace(st.key),
 			Val: st.val,
 		}
-		n.encode(t.h.encbuf)
-		blob = t.h.encodedBytes()
+		t.h.tmp = n.appendTo(t.h.tmp[:0])
+		blob = t.h.tmp
 
 	default:
 		panic("invalid node type")
