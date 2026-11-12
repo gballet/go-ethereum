@@ -55,8 +55,8 @@ func main() {
 	out.WriteString("package params\n\n")
 	out.WriteString("import (\n\t\"math/big\"\n\n\t\"github.com/ethereum/go-ethereum/common\"\n)\n\n")
 	out.WriteString("// The chain specs of chainspecs/*.json as literals (see readChainSpec).\n")
-	out.WriteString("// The uint64 values point into the array below, so that building the specs\n")
-	out.WriteString("// allocates less: a process pays for every allocation at package init.\n")
+	out.WriteString("// The numbers point into the arrays below, so that building the specs\n")
+	out.WriteString("// allocates nothing: a process pays for every allocation at package init.\n")
 	out.WriteString("var chainSpecs = map[string]*ChainConfig{\n")
 	for _, name := range names {
 		data, err := os.ReadFile("chainspecs/" + name + ".json")
@@ -74,8 +74,19 @@ func main() {
 		out.WriteString(",\n")
 	}
 	out.WriteString("}\n\n")
-	// The uint64 values the specs point to; a big.Int has no literal form, so
-	// those stay big.NewInt (or a parse, beyond int64).
+	// The numbers the specs point to. A big.Int has no literal form; the array
+	// is set from the values below, once, without an allocation per number
+	// (values beyond uint64 stay a parse).
+	fmt.Fprintf(&out, "var chainSpecBigs = func() (bigs [%d]big.Int) {\n", len(bigs))
+	out.WriteString("\tfor i, v := range [...]uint64{\n")
+	for _, b := range bigs {
+		fmt.Fprintf(&out, "\t\t%d,\n", b)
+	}
+	out.WriteString("\t} {\n")
+	out.WriteString("\t\tbigs[i].SetUint64(v)\n")
+	out.WriteString("\t}\n")
+	out.WriteString("\treturn bigs\n")
+	out.WriteString("}()\n\n")
 	out.WriteString("var chainSpecUint64s = [...]uint64{\n")
 	for _, u := range uint64s {
 		fmt.Fprintf(&out, "\t%d,\n", u)
@@ -95,7 +106,8 @@ var (
 	bigIntType  = reflect.TypeOf((*big.Int)(nil))
 	addressType = reflect.TypeOf(common.Address{})
 
-	// The uint64 values of every spec, in the order the literals reference them.
+	// The numbers of every spec, in the order the literals reference them.
+	bigs    []uint64
 	uint64s []uint64
 )
 
@@ -105,8 +117,9 @@ func writeValue(out *bytes.Buffer, v reflect.Value, depth int) {
 	switch {
 	case v.Type() == bigIntType:
 		b := v.Interface().(*big.Int)
-		if b.IsInt64() {
-			fmt.Fprintf(out, "big.NewInt(%d)", b.Int64())
+		if b.IsUint64() {
+			fmt.Fprintf(out, "&chainSpecBigs[%d]", len(bigs))
+			bigs = append(bigs, b.Uint64())
 		} else {
 			fmt.Fprintf(out, "mustParseBig(%q)", b.String())
 		}
