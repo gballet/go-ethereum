@@ -44,3 +44,5 @@ replace github.com/ferranbt/fastssz => ./mocks/fastssz
 replace github.com/holiman/bloomfilter/v2 => ./mocks/bloomfilter
 
 replace github.com/VictoriaMetrics/fastcache => ./mocks/fastcache
+
+replace github.com/golang/snappy => ./mocks/snappy
