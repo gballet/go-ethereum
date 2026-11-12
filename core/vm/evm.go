@@ -158,37 +158,37 @@ func NewEVM(blockCtx BlockContext, statedb StateDB, chainConfig *params.ChainCon
 
 	switch {
 	case evm.chainRules.IsBogota:
-		evm.table = bogotaInstructionSet()
+		evm.table = bogotaInstructionSet.get()
 	case evm.chainRules.IsAmsterdam:
-		evm.table = amsterdamInstructionSet()
+		evm.table = amsterdamInstructionSet.get()
 	case evm.chainRules.IsOsaka:
-		evm.table = osakaInstructionSet()
+		evm.table = osakaInstructionSet.get()
 	case evm.chainRules.IsPrague:
-		evm.table = pragueInstructionSet()
+		evm.table = pragueInstructionSet.get()
 	case evm.chainRules.IsCancun:
-		evm.table = cancunInstructionSet()
+		evm.table = cancunInstructionSet.get()
 	case evm.chainRules.IsShanghai:
-		evm.table = shanghaiInstructionSet()
+		evm.table = shanghaiInstructionSet.get()
 	case evm.chainRules.IsMerge:
-		evm.table = mergeInstructionSet()
+		evm.table = mergeInstructionSet.get()
 	case evm.chainRules.IsLondon:
-		evm.table = londonInstructionSet()
+		evm.table = londonInstructionSet.get()
 	case evm.chainRules.IsBerlin:
-		evm.table = berlinInstructionSet()
+		evm.table = berlinInstructionSet.get()
 	case evm.chainRules.IsIstanbul:
-		evm.table = istanbulInstructionSet()
+		evm.table = istanbulInstructionSet.get()
 	case evm.chainRules.IsConstantinople:
-		evm.table = constantinopleInstructionSet()
+		evm.table = constantinopleInstructionSet.get()
 	case evm.chainRules.IsByzantium:
-		evm.table = byzantiumInstructionSet()
+		evm.table = byzantiumInstructionSet.get()
 	case evm.chainRules.IsEIP158:
-		evm.table = spuriousDragonInstructionSet()
+		evm.table = spuriousDragonInstructionSet.get()
 	case evm.chainRules.IsEIP150:
-		evm.table = tangerineWhistleInstructionSet()
+		evm.table = tangerineWhistleInstructionSet.get()
 	case evm.chainRules.IsHomestead:
-		evm.table = homesteadInstructionSet()
+		evm.table = homesteadInstructionSet.get()
 	default:
-		evm.table = frontierInstructionSet()
+		evm.table = frontierInstructionSet.get()
 	}
 	var extraEips []int
 	if len(evm.Config.ExtraEips) > 0 {

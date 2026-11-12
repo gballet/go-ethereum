@@ -55,18 +55,18 @@ type PrecompiledContracts map[common.Address]PrecompiledContract
 
 // PrecompiledContractsHomestead contains the default set of pre-compiled Ethereum
 // contracts used in the Frontier and Homestead releases.
-var PrecompiledContractsHomestead = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesHomestead = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1}): &ecrecover{},
 		common.BytesToAddress([]byte{0x2}): &sha256hash{},
 		common.BytesToAddress([]byte{0x3}): &ripemd160hash{},
 		common.BytesToAddress([]byte{0x4}): &dataCopy{},
 	}
-})
+}}
 
 // PrecompiledContractsByzantium contains the default set of pre-compiled Ethereum
 // contracts used in the Byzantium release.
-var PrecompiledContractsByzantium = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesByzantium = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1}): &ecrecover{},
 		common.BytesToAddress([]byte{0x2}): &sha256hash{},
@@ -77,11 +77,11 @@ var PrecompiledContractsByzantium = lazyPrecompiles(func() PrecompiledContracts 
 		common.BytesToAddress([]byte{0x7}): &bn256ScalarMulByzantium{},
 		common.BytesToAddress([]byte{0x8}): &bn256PairingByzantium{},
 	}
-})
+}}
 
 // PrecompiledContractsIstanbul contains the default set of pre-compiled Ethereum
 // contracts used in the Istanbul release.
-var PrecompiledContractsIstanbul = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesIstanbul = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1}): &ecrecover{},
 		common.BytesToAddress([]byte{0x2}): &sha256hash{},
@@ -93,11 +93,11 @@ var PrecompiledContractsIstanbul = lazyPrecompiles(func() PrecompiledContracts {
 		common.BytesToAddress([]byte{0x8}): &bn256PairingIstanbul{},
 		common.BytesToAddress([]byte{0x9}): &blake2F{},
 	}
-})
+}}
 
 // PrecompiledContractsBerlin contains the default set of pre-compiled Ethereum
 // contracts used in the Berlin release.
-var PrecompiledContractsBerlin = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesBerlin = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1}): &ecrecover{},
 		common.BytesToAddress([]byte{0x2}): &sha256hash{},
@@ -109,11 +109,11 @@ var PrecompiledContractsBerlin = lazyPrecompiles(func() PrecompiledContracts {
 		common.BytesToAddress([]byte{0x8}): &bn256PairingIstanbul{},
 		common.BytesToAddress([]byte{0x9}): &blake2F{},
 	}
-})
+}}
 
 // PrecompiledContractsCancun contains the default set of pre-compiled Ethereum
 // contracts used in the Cancun release.
-var PrecompiledContractsCancun = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesCancun = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1}): &ecrecover{},
 		common.BytesToAddress([]byte{0x2}): &sha256hash{},
@@ -126,11 +126,11 @@ var PrecompiledContractsCancun = lazyPrecompiles(func() PrecompiledContracts {
 		common.BytesToAddress([]byte{0x9}): &blake2F{},
 		common.BytesToAddress([]byte{0xa}): &kzgPointEvaluation{},
 	}
-})
+}}
 
 // PrecompiledContractsPrague contains the set of pre-compiled Ethereum
 // contracts used in the Prague release.
-var PrecompiledContractsPrague = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesPrague = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x01}): &ecrecover{},
 		common.BytesToAddress([]byte{0x02}): &sha256hash{},
@@ -150,13 +150,13 @@ var PrecompiledContractsPrague = lazyPrecompiles(func() PrecompiledContracts {
 		common.BytesToAddress([]byte{0x10}): &bls12381MapG1{},
 		common.BytesToAddress([]byte{0x11}): &bls12381MapG2{},
 	}
-})
+}}
 
-var PrecompiledContractsBLS = PrecompiledContractsPrague
+func PrecompiledContractsBLS() *PrecompiledContracts { return precompilesPrague.get() }
 
 // PrecompiledContractsOsaka contains the set of pre-compiled Ethereum
 // contracts used in the Osaka release.
-var PrecompiledContractsOsaka = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesOsaka = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x01}): &ecrecover{},
 		common.BytesToAddress([]byte{0x02}): &sha256hash{},
@@ -178,47 +178,66 @@ var PrecompiledContractsOsaka = lazyPrecompiles(func() PrecompiledContracts {
 
 		common.BytesToAddress([]byte{0x1, 0x00}): &p256Verify{},
 	}
-})
+}}
 
 // PrecompiledContractsP256Verify contains the precompiled Ethereum
 // contract specified in EIP-7212. This is exported for testing purposes.
-var PrecompiledContractsP256Verify = lazyPrecompiles(func() PrecompiledContracts {
+var precompilesP256Verify = lazyPrecompiles{build: func() PrecompiledContracts {
 	return PrecompiledContracts{
 		common.BytesToAddress([]byte{0x1, 0x00}): &p256Verify{},
 	}
-})
+}}
 
-// lazyPrecompiles returns a function that hands out the set build makes, built
-// once on first use: the map literal of every fork's set at package init is
-// work a process that runs under one fork never uses. The sets are exported
-// as these functions, so PrecompiledContractsOsaka() is the Osaka set.
-func lazyPrecompiles(build func() PrecompiledContracts) func() *PrecompiledContracts {
-	return sync.OnceValue(func() *PrecompiledContracts {
-		set := build()
-		return &set
-	})
+// lazyPrecompiles builds the set with build the first time it is asked for
+// it: the map literal of every fork's set at package init is work a process
+// that runs under one fork never uses. A value, not a closure, so that the
+// sets above are static data.
+type lazyPrecompiles struct {
+	build func() PrecompiledContracts
+	once  sync.Once
+	set   PrecompiledContracts
 }
 
-// The precompile addresses of each fork, in no particular order, computed
-// from the contract sets the first time they are needed: iterating every set
-// at package init is work a process that runs under one fork never uses.
+func (l *lazyPrecompiles) get() *PrecompiledContracts {
+	l.once.Do(func() { l.set = l.build() })
+	return &l.set
+}
+
+// The precompile sets of the forks. PrecompiledContractsOsaka() is the Osaka
+// set.
+func PrecompiledContractsHomestead() *PrecompiledContracts  { return precompilesHomestead.get() }
+func PrecompiledContractsByzantium() *PrecompiledContracts  { return precompilesByzantium.get() }
+func PrecompiledContractsIstanbul() *PrecompiledContracts   { return precompilesIstanbul.get() }
+func PrecompiledContractsBerlin() *PrecompiledContracts     { return precompilesBerlin.get() }
+func PrecompiledContractsCancun() *PrecompiledContracts     { return precompilesCancun.get() }
+func PrecompiledContractsPrague() *PrecompiledContracts     { return precompilesPrague.get() }
+func PrecompiledContractsOsaka() *PrecompiledContracts      { return precompilesOsaka.get() }
+func PrecompiledContractsP256Verify() *PrecompiledContracts { return precompilesP256Verify.get() }
+
+// The precompile addresses of each fork, in no particular order, listed from
+// the contract sets the first time they are needed.
 var (
-	precompiledAddressesOsaka     = precompiledAddresses(PrecompiledContractsOsaka)
-	precompiledAddressesPrague    = precompiledAddresses(PrecompiledContractsPrague)
-	precompiledAddressesCancun    = precompiledAddresses(PrecompiledContractsCancun)
-	precompiledAddressesBerlin    = precompiledAddresses(PrecompiledContractsBerlin)
-	precompiledAddressesIstanbul  = precompiledAddresses(PrecompiledContractsIstanbul)
-	precompiledAddressesByzantium = precompiledAddresses(PrecompiledContractsByzantium)
-	precompiledAddressesHomestead = precompiledAddresses(PrecompiledContractsHomestead)
+	precompiledAddressesOsaka     = lazyAddresses{set: &precompilesOsaka}
+	precompiledAddressesPrague    = lazyAddresses{set: &precompilesPrague}
+	precompiledAddressesCancun    = lazyAddresses{set: &precompilesCancun}
+	precompiledAddressesBerlin    = lazyAddresses{set: &precompilesBerlin}
+	precompiledAddressesIstanbul  = lazyAddresses{set: &precompilesIstanbul}
+	precompiledAddressesByzantium = lazyAddresses{set: &precompilesByzantium}
+	precompiledAddressesHomestead = lazyAddresses{set: &precompilesHomestead}
 )
 
-// precompiledAddresses returns a function that lists the addresses of set,
-// computing them once.
-func precompiledAddresses(set func() *PrecompiledContracts) func() []common.Address {
-	return sync.OnceValue(func() []common.Address {
-		s := *set()
-		return slices.AppendSeq(make([]common.Address, 0, len(s)), maps.Keys(s))
+type lazyAddresses struct {
+	set  *lazyPrecompiles
+	once sync.Once
+	list []common.Address
+}
+
+func (l *lazyAddresses) get() []common.Address {
+	l.once.Do(func() {
+		s := *l.set.get()
+		l.list = slices.AppendSeq(make([]common.Address, 0, len(s)), maps.Keys(s))
 	})
+	return l.list
 }
 
 // activePrecompiledContracts returns a pointer to the precompile set variable
@@ -255,21 +274,21 @@ func ActivePrecompiledContracts(rules params.Rules) PrecompiledContracts {
 func ActivePrecompiles(rules params.Rules) []common.Address {
 	switch {
 	case rules.IsBogota:
-		return precompiledAddressesOsaka()
+		return precompiledAddressesOsaka.get()
 	case rules.IsOsaka:
-		return precompiledAddressesOsaka()
+		return precompiledAddressesOsaka.get()
 	case rules.IsPrague:
-		return precompiledAddressesPrague()
+		return precompiledAddressesPrague.get()
 	case rules.IsCancun:
-		return precompiledAddressesCancun()
+		return precompiledAddressesCancun.get()
 	case rules.IsBerlin:
-		return precompiledAddressesBerlin()
+		return precompiledAddressesBerlin.get()
 	case rules.IsIstanbul:
-		return precompiledAddressesIstanbul()
+		return precompiledAddressesIstanbul.get()
 	case rules.IsByzantium:
-		return precompiledAddressesByzantium()
+		return precompiledAddressesByzantium.get()
 	default:
-		return precompiledAddressesHomestead()
+		return precompiledAddressesHomestead.get()
 	}
 }
 

@@ -57,31 +57,36 @@ type operation struct {
 // costs over a hundred table builds at package init, which a process that
 // executes under one fork (a stateless verifier, a zkVM guest) never uses.
 var (
-	frontierInstructionSet         = lazyJumpTable(newFrontierInstructionSet)
-	homesteadInstructionSet        = lazyJumpTable(newHomesteadInstructionSet)
-	tangerineWhistleInstructionSet = lazyJumpTable(newTangerineWhistleInstructionSet)
-	spuriousDragonInstructionSet   = lazyJumpTable(newSpuriousDragonInstructionSet)
-	byzantiumInstructionSet        = lazyJumpTable(newByzantiumInstructionSet)
-	constantinopleInstructionSet   = lazyJumpTable(newConstantinopleInstructionSet)
-	istanbulInstructionSet         = lazyJumpTable(newIstanbulInstructionSet)
-	berlinInstructionSet           = lazyJumpTable(newBerlinInstructionSet)
-	londonInstructionSet           = lazyJumpTable(newLondonInstructionSet)
-	mergeInstructionSet            = lazyJumpTable(newMergeInstructionSet)
-	shanghaiInstructionSet         = lazyJumpTable(newShanghaiInstructionSet)
-	cancunInstructionSet           = lazyJumpTable(newCancunInstructionSet)
-	pragueInstructionSet           = lazyJumpTable(newPragueInstructionSet)
-	osakaInstructionSet            = lazyJumpTable(newOsakaInstructionSet)
-	amsterdamInstructionSet        = lazyJumpTable(newAmsterdamInstructionSet)
-	bogotaInstructionSet           = lazyJumpTable(newBogotaInstructionSet)
+	frontierInstructionSet         = lazyJumpTable{build: newFrontierInstructionSet}
+	homesteadInstructionSet        = lazyJumpTable{build: newHomesteadInstructionSet}
+	tangerineWhistleInstructionSet = lazyJumpTable{build: newTangerineWhistleInstructionSet}
+	spuriousDragonInstructionSet   = lazyJumpTable{build: newSpuriousDragonInstructionSet}
+	byzantiumInstructionSet        = lazyJumpTable{build: newByzantiumInstructionSet}
+	constantinopleInstructionSet   = lazyJumpTable{build: newConstantinopleInstructionSet}
+	istanbulInstructionSet         = lazyJumpTable{build: newIstanbulInstructionSet}
+	berlinInstructionSet           = lazyJumpTable{build: newBerlinInstructionSet}
+	londonInstructionSet           = lazyJumpTable{build: newLondonInstructionSet}
+	mergeInstructionSet            = lazyJumpTable{build: newMergeInstructionSet}
+	shanghaiInstructionSet         = lazyJumpTable{build: newShanghaiInstructionSet}
+	cancunInstructionSet           = lazyJumpTable{build: newCancunInstructionSet}
+	pragueInstructionSet           = lazyJumpTable{build: newPragueInstructionSet}
+	osakaInstructionSet            = lazyJumpTable{build: newOsakaInstructionSet}
+	amsterdamInstructionSet        = lazyJumpTable{build: newAmsterdamInstructionSet}
+	bogotaInstructionSet           = lazyJumpTable{build: newBogotaInstructionSet}
 )
 
-// lazyJumpTable returns a function that builds the table with build the first
-// time it is called and returns that same table afterwards.
-func lazyJumpTable(build func() JumpTable) func() *JumpTable {
-	return sync.OnceValue(func() *JumpTable {
-		table := validate(build())
-		return &table
-	})
+// lazyJumpTable builds its table with build the first time it is asked for
+// it, and hands out that same table afterwards. A value, not a closure: the
+// seventeen tables above are static data, not allocations at package init.
+type lazyJumpTable struct {
+	build func() JumpTable
+	once  sync.Once
+	table JumpTable
+}
+
+func (l *lazyJumpTable) get() *JumpTable {
+	l.once.Do(func() { l.table = validate(l.build()) })
+	return &l.table
 }
 
 // JumpTable contains the EVM opcodes supported at a given fork.
