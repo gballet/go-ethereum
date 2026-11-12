@@ -18,8 +18,6 @@ package common
 
 import (
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 )
 
@@ -27,14 +25,24 @@ import (
 // the unnecessary precision off from the formatted textual representation.
 type PrettyDuration time.Duration
 
-var prettyDurationRe = regexp.MustCompile(`\.[0-9]{4,}`)
-
 // String implements the Stringer interface, allowing pretty printing of duration
 // values rounded to three decimals.
 func (d PrettyDuration) String() string {
 	label := time.Duration(d).String()
-	if match := prettyDurationRe.FindString(label); len(match) > 4 {
-		label = strings.Replace(label, match, match[:4], 1)
+	// Cut the first run of four or more digits after a decimal point down to
+	// three (a regular expression would do, but compiling one at package init
+	// links the regexp engine and the Unicode tables into every program).
+	for i := 0; i+1 < len(label); i++ {
+		if label[i] != '.' {
+			continue
+		}
+		digits := 0
+		for i+1+digits < len(label) && label[i+1+digits] >= '0' && label[i+1+digits] <= '9' {
+			digits++
+		}
+		if digits >= 4 {
+			return label[:i+4] + label[i+1+digits:]
+		}
 	}
 	return label
 }
