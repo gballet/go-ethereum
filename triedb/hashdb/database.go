@@ -79,6 +79,7 @@ var Defaults = &Config{
 // periodically flush a couple tries to disk, garbage collecting the remainder.
 type Database struct {
 	diskdb  ethdb.Database              // Persistent storage for matured trie nodes
+	byHash  rawdb.LegacyTrieNodeReader  // diskdb, if it looks nodes up by hash directly
 	cleans  *fastcache.Cache            // GC friendly memory cache of clean node RLPs
 	dirties map[common.Hash]*cachedNode // Data and references relationships of dirty trie nodes
 	oldest  common.Hash                 // Oldest tracked node, flush-list head
@@ -132,11 +133,15 @@ func New(diskdb ethdb.Database, config *Config) *Database {
 	if config.CleanCacheSize > 0 {
 		cleans = fastcache.New(config.CleanCacheSize)
 	}
-	return &Database{
+	db := &Database{
 		diskdb:  diskdb,
 		cleans:  cleans,
 		dirties: make(map[common.Hash]*cachedNode),
 	}
+	// Settled once here: the interface conversions of asking per node would
+	// cost a zkVM guest more than the lookup.
+	db.byHash, _ = diskdb.(rawdb.LegacyTrieNodeReader)
+	return db
 }
 
 // insert inserts a trie node into the memory database. All nodes inserted by
@@ -201,7 +206,12 @@ func (db *Database) node(hash common.Hash) ([]byte, error) {
 	memcacheDirtyMissMeter.Mark(1)
 
 	// Content unavailable in memory, attempt to retrieve from disk
-	enc := rawdb.ReadLegacyTrieNode(db.diskdb, hash)
+	var enc []byte
+	if db.byHash != nil {
+		enc = db.byHash.LegacyTrieNode(hash)
+	} else {
+		enc = rawdb.ReadLegacyTrieNode(db.diskdb, hash)
+	}
 	if len(enc) != 0 {
 		if db.cleans != nil {
 			db.cleans.Set(hash[:], enc)
