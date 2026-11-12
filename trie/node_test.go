@@ -497,3 +497,18 @@ func BenchmarkDecodeFullNodeUnsafe(b *testing.B) {
 		mustDecodeNodeUnsafe(hash, blob)
 	}
 }
+
+// TestDecodeNodeElementCounts checks that a list of other than two or
+// seventeen elements is rejected, as neither a short nor a full node.
+func TestDecodeNodeElementCounts(t *testing.T) {
+	for _, n := range []int{0, 1, 3, 16, 18} {
+		elems := make([][]byte, n)
+		for i := range elems {
+			elems[i] = []byte{}
+		}
+		enc, _ := rlp.EncodeToBytes(elems)
+		if _, err := decodeNode(nil, enc); err == nil {
+			t.Errorf("a list of %d elements decoded as a node", n)
+		}
+	}
+}

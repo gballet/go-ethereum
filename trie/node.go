@@ -18,6 +18,7 @@ package trie
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -162,19 +163,23 @@ func decodeNodeUnsafe(hash, buf []byte) (node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode error: %v", err)
 	}
-	c, err := rlp.CountValues(elems)
-	switch {
-	case err != nil:
+	// A short node is a list of two elements, a full node one of seventeen:
+	// whether a third follows the second tells them apart, and decodeFull
+	// checks its count. Counting the seventeen up front would split every
+	// element twice.
+	_, _, rest, err := rlp.Split(elems)
+	if err == nil {
+		_, _, rest, err = rlp.Split(rest)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("invalid node list: %v", err)
-	case c == 2:
+	}
+	if len(rest) == 0 {
 		n, err := decodeShort(hash, elems)
 		return n, wrapError(err, "short")
-	case c == 17:
-		n, err := decodeFull(hash, elems)
-		return n, wrapError(err, "full")
-	default:
-		return nil, fmt.Errorf("invalid number of list elements: %v", c)
 	}
+	n, err := decodeFull(hash, elems)
+	return n, wrapError(err, "full")
 }
 
 func decodeShort(hash, elems []byte) (node, error) {
@@ -214,9 +219,12 @@ func decodeFull(hash, elems []byte) (*fullNode, error) {
 		}
 		n.Children[i], elems = cld, rest
 	}
-	val, _, err := rlp.SplitString(elems)
+	val, rest, err := rlp.SplitString(elems)
 	if err != nil {
 		return n, err
+	}
+	if len(rest) > 0 {
+		return n, errors.New("invalid number of list elements")
 	}
 	if len(val) > 0 {
 		n.Children[16] = valueNode(val)
