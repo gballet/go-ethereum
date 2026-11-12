@@ -20,8 +20,6 @@ import (
 	"maps"
 	"slices"
 	"sync"
-
-	"github.com/ethereum/go-ethereum/common"
 )
 
 // opTracer tracks the changes of trie nodes. During the trie operations,
@@ -122,14 +120,16 @@ func (t *opTracer) deletedList() [][]byte {
 //
 // Note PrevalueTracer is thread-safe.
 type PrevalueTracer struct {
+	paths   []byte // the recorded paths, back to back
 	entries []prevalueEntry
 	data    map[string][]byte // built from entries on first lookup; nil until then
 	lock    sync.RWMutex
 }
 
+// prevalueEntry is a recorded node: its path is paths[start:end].
 type prevalueEntry struct {
-	path []byte
-	val  []byte
+	start, end int
+	val        []byte
 }
 
 // NewPrevalueTracer initializes the tracer for capturing resolved trie nodes.
@@ -148,7 +148,9 @@ func (t *PrevalueTracer) Put(path []byte, val []byte) {
 		t.data[string(path)] = val
 		return
 	}
-	t.entries = append(t.entries, prevalueEntry{common.CopyBytes(path), val})
+	start := len(t.paths)
+	t.paths = append(t.paths, path...)
+	t.entries = append(t.entries, prevalueEntry{start, len(t.paths), val})
 }
 
 // index builds the map from the recorded entries, once. The lock must be held
@@ -159,9 +161,9 @@ func (t *PrevalueTracer) index() {
 	}
 	t.data = make(map[string][]byte, len(t.entries))
 	for _, e := range t.entries {
-		t.data[string(e.path)] = e.val
+		t.data[string(t.paths[e.start:e.end])] = e.val
 	}
-	t.entries = nil
+	t.entries, t.paths = nil, nil
 }
 
 // Get returns the cached trie node value. If the node is not found, nil will
@@ -203,6 +205,7 @@ func (t *PrevalueTracer) Reset() {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
+	t.paths = nil
 	t.entries = nil
 	t.data = nil
 }
@@ -214,6 +217,7 @@ func (t *PrevalueTracer) Copy() *PrevalueTracer {
 
 	// Shadow clone is used, as the cached trie node values are immutable
 	return &PrevalueTracer{
+		paths:   slices.Clone(t.paths),
 		entries: slices.Clone(t.entries),
 		data:    maps.Clone(t.data),
 	}
