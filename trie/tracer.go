@@ -18,7 +18,10 @@ package trie
 
 import (
 	"maps"
+	"slices"
 	"sync"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // opTracer tracks the changes of trie nodes. During the trie operations,
@@ -111,17 +114,27 @@ func (t *opTracer) deletedList() [][]byte {
 // node values are expected to be immutable. A zero-size node value is treated as
 // non-existent and should not occur in practice.
 //
+// Resolving a node records it with one append; the index by path is built the
+// first time a value is looked up (by the committer, the deleted-node check or
+// witness building). A trie that only reads and hashes never pays for the
+// index: every resolved node would otherwise cost a string conversion of its
+// path and a map insert, which on a zkVM is more than decoding the node.
+//
 // Note PrevalueTracer is thread-safe.
 type PrevalueTracer struct {
-	data map[string][]byte
-	lock sync.RWMutex
+	entries []prevalueEntry
+	data    map[string][]byte // built from entries on first lookup; nil until then
+	lock    sync.RWMutex
+}
+
+type prevalueEntry struct {
+	path []byte
+	val  []byte
 }
 
 // NewPrevalueTracer initializes the tracer for capturing resolved trie nodes.
 func NewPrevalueTracer() *PrevalueTracer {
-	return &PrevalueTracer{
-		data: make(map[string][]byte),
-	}
+	return &PrevalueTracer{}
 }
 
 // Put tracks the newly loaded trie node and caches its RLP-encoded
@@ -131,24 +144,43 @@ func (t *PrevalueTracer) Put(path []byte, val []byte) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
-	t.data[string(path)] = val
+	if t.data != nil {
+		t.data[string(path)] = val
+		return
+	}
+	t.entries = append(t.entries, prevalueEntry{common.CopyBytes(path), val})
+}
+
+// index builds the map from the recorded entries, once. The lock must be held
+// for writing.
+func (t *PrevalueTracer) index() {
+	if t.data != nil {
+		return
+	}
+	t.data = make(map[string][]byte, len(t.entries))
+	for _, e := range t.entries {
+		t.data[string(e.path)] = e.val
+	}
+	t.entries = nil
 }
 
 // Get returns the cached trie node value. If the node is not found, nil will
 // be returned.
 func (t *PrevalueTracer) Get(path []byte) []byte {
-	t.lock.RLock()
-	defer t.lock.RUnlock()
+	t.lock.Lock()
+	defer t.lock.Unlock()
 
+	t.index()
 	return t.data[string(path)]
 }
 
 // HasList returns a list of flags indicating whether the corresponding trie nodes
 // specified by the path exist in the trie.
 func (t *PrevalueTracer) HasList(list [][]byte) []bool {
-	t.lock.RLock()
-	defer t.lock.RUnlock()
+	t.lock.Lock()
+	defer t.lock.Unlock()
 
+	t.index()
 	exists := make([]bool, 0, len(list))
 	for _, path := range list {
 		_, ok := t.data[string(path)]
@@ -159,9 +191,10 @@ func (t *PrevalueTracer) HasList(list [][]byte) []bool {
 
 // Values returns a list of values of the cached trie nodes.
 func (t *PrevalueTracer) Values() map[string][]byte {
-	t.lock.RLock()
-	defer t.lock.RUnlock()
+	t.lock.Lock()
+	defer t.lock.Unlock()
 
+	t.index()
 	return maps.Clone(t.data)
 }
 
@@ -170,7 +203,8 @@ func (t *PrevalueTracer) Reset() {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
-	clear(t.data)
+	t.entries = nil
+	t.data = nil
 }
 
 // Copy returns a copied prevalueTracer instance.
@@ -180,6 +214,7 @@ func (t *PrevalueTracer) Copy() *PrevalueTracer {
 
 	// Shadow clone is used, as the cached trie node values are immutable
 	return &PrevalueTracer{
-		data: maps.Clone(t.data),
+		entries: slices.Clone(t.entries),
+		data:    maps.Clone(t.data),
 	}
 }
