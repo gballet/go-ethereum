@@ -76,3 +76,38 @@ func TestEncodersMatchRLP(t *testing.T) {
 		t.Errorf("extension to an embedded node: have %x, want %x", have, want)
 	}
 }
+
+// TestEncodeFullNodeDirect checks the hasher's direct full-node encoding
+// against the encoder's, for nodes with hashed, embedded and no children and
+// values of every header size.
+func TestEncodeFullNodeDirect(t *testing.T) {
+	h := newHasher(false)
+	defer returnHasherToPool(h)
+	for _, valLen := range []int{0, 1, 31, 55, 56, 300, 70000} {
+		for _, hashed := range []int{0, 1, 8, 16} {
+			n := &fullNode{}
+			var fn fullnodeEncoder
+			for i := 0; i < hashed; i++ {
+				hash := testrand.Bytes(32)
+				n.Children[i] = hashNode(hash)
+				fn.Children[i] = hash
+			}
+			if hashed < 16 {
+				// An embedded leaf, encoded under 32 bytes.
+				leaf := &shortNode{Key: keybytesToHex([]byte{1}), Val: valueNode([]byte{2, 3})}
+				n.Children[hashed] = leaf
+				fn.Children[hashed] = h.hash(leaf, false)
+			}
+			if valLen > 0 {
+				val := testrand.Bytes(valLen)
+				n.Children[16] = valueNode(val)
+				fn.Children[16] = val
+			}
+			want := fn.appendTo(nil)
+			have := h.encodeFullNode(n)
+			if !bytes.Equal(have, want) {
+				t.Fatalf("%d hashed children, %d-byte value: have %x, want %x", hashed, valLen, have, want)
+			}
+		}
+	}
+}

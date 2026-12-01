@@ -179,6 +179,30 @@ func appendString(b, s []byte) []byte {
 	return append(b, s...)
 }
 
+// listHeaderSize returns the size of the header of an RLP list of size
+// payload bytes.
+func listHeaderSize(size int) int {
+	if size < 56 {
+		return 1
+	}
+	return 1 + intSize(uint64(size))
+}
+
+// putListHeader writes the header of an RLP list of size payload bytes into
+// p, which is listHeaderSize(size) long.
+func putListHeader(p []byte, size int) {
+	if size < 56 {
+		p[0] = 0xc0 + byte(size)
+		return
+	}
+	l := len(p) - 1
+	p[0] = 0xf7 + byte(l)
+	for i, v := 0, uint64(size); i < l; i++ {
+		p[l-i] = byte(v)
+		v >>= 8
+	}
+}
+
 // appendListHeader appends the header of an RLP list of size payload bytes.
 func appendListHeader(b []byte, size int) []byte {
 	if size < 56 {

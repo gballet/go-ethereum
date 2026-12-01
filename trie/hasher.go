@@ -19,6 +19,7 @@ package trie
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -28,9 +29,11 @@ import (
 // internal preallocated temp space
 type hasher struct {
 	sha      crypto.KeccakState
-	tmp      []byte // the last node encoded, by the encoders of node_enc.go
-	hashes   []byte // room for the hashes hashData returns, 32 bytes each
-	parallel bool   // Whether to use parallel threads when hashing
+	tmp      []byte   // the last node encoded, by the encoders of node_enc.go
+	bufs     [][]byte // encodeFullNode's buffer at each recursion depth
+	depth    int      // how many encodeFullNode calls are in progress
+	hashes   []byte   // room for the hashes hashData returns, 32 bytes each
+	parallel bool     // Whether to use parallel threads when hashing
 }
 
 // hasherPool holds pureHashers
@@ -127,25 +130,52 @@ func (h *hasher) encodeFullNode(n *fullNode) []byte {
 	if h.parallel {
 		return h.encodeFullNodeParallel(n)
 	}
-	// The encoder lives on the stack: seventeen slice headers, which cost
-	// nothing to have and are gone with the frame (a pool cost more than the
-	// encoding on a zkVM guest).
-	var fn fullnodeEncoder
+	// The encoding is written straight into a buffer: the payload first, at
+	// an offset leaving room for the longest list header it could need, then
+	// the header before it, once the payload's size is known. A child that is
+	// a hash already, which most are, is copied without the call that would
+	// find that out; one that is not is hashed on the way, which encodes it
+	// through this same function, so each depth of the recursion writes a
+	// buffer of its own.
+	var value []byte
+	if n.Children[16] != nil {
+		value = n.Children[16].(valueNode)
+	}
+	most := 16*(1+hashLen) + stringSize(value) // the longest payload possible
+	room := listHeaderSize(most)
+	depth := h.depth
+	if depth == len(h.bufs) {
+		h.bufs = append(h.bufs, nil)
+	}
+	buf := slices.Grow(h.bufs[depth][:0], room+most)[:room+most]
+	h.bufs[depth] = buf
+	h.depth++
+	p := room
 	for i := 0; i < 16; i++ {
 		switch child := n.Children[i].(type) {
 		case nil:
+			buf[p] = 0x80
+			p++
 		case hashNode:
-			// Most children are hashes already: no call to find that out.
-			fn.Children[i] = child
+			buf[p] = byte(0x80 + hashLen)
+			p += 1 + copy(buf[p+1:], child)
 		default:
-			fn.Children[i] = h.hash(child, false)
+			// A hash, or the encoding of a node small enough to embed.
+			enc := h.hash(child, false)
+			if len(enc) == hashLen {
+				buf[p] = byte(0x80 + hashLen)
+				p += 1 + copy(buf[p+1:], enc)
+			} else {
+				p += copy(buf[p:], enc)
+			}
 		}
 	}
-	if n.Children[16] != nil {
-		fn.Children[16] = n.Children[16].(valueNode)
-	}
-	h.tmp = fn.appendTo(h.tmp[:0])
-	return h.tmp
+	p += putString(buf[p:], value)
+	payload := p - room
+	start := room - listHeaderSize(payload)
+	putListHeader(buf[start:room], payload)
+	h.depth--
+	return buf[start:p]
 }
 
 // encodeFullNodeParallel is encodeFullNode with the children hashed on
