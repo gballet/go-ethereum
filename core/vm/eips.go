@@ -24,32 +24,58 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 )
 
-var activators = map[int]func(*JumpTable){
-	5656: enable5656,
-	6780: enable6780,
-	3855: enable3855,
-	3860: enable3860,
-	3529: enable3529,
-	3198: enable3198,
-	2929: enable2929,
-	2200: enable2200,
-	1884: enable1884,
-	1344: enable1344,
-	1153: enable1153,
-	7702: enable7702,
-	7939: enable7939,
-	8024: enable8024,
-	7843: enable7843,
-	8037: enable8037And8038,
-	8038: enable8037And8038,
+// activator returns the function that applies the EIP to a jump table, nil
+// for an EIP that cannot be activated on its own. A switch rather than a
+// map: a map literal is built at package init, which every program pays for.
+func activator(eipNum int) func(*JumpTable) {
+	switch eipNum {
+	case 5656:
+		return enable5656
+	case 6780:
+		return enable6780
+	case 3855:
+		return enable3855
+	case 3860:
+		return enable3860
+	case 3529:
+		return enable3529
+	case 3198:
+		return enable3198
+	case 2929:
+		return enable2929
+	case 2200:
+		return enable2200
+	case 1884:
+		return enable1884
+	case 1344:
+		return enable1344
+	case 1153:
+		return enable1153
+	case 7702:
+		return enable7702
+	case 7939:
+		return enable7939
+	case 8024:
+		return enable8024
+	case 7843:
+		return enable7843
+	case 8037:
+		return enable8037And8038
+	case 8038:
+		return enable8037And8038
+	}
+	return nil
 }
+
+// activatableEIPs lists the EIPs activator knows.
+var activatableEIPs = [...]int{5656, 6780, 3855, 3860, 3529, 3198, 2929, 2200, 1884, 1344, 1153, 7702, 7939, 8024, 7843, 8037, 8038}
 
 // EnableEIP enables the given EIP on the config.
 // This operation writes in-place, and callers need to ensure that the globally
 // defined jump tables are not polluted.
 func EnableEIP(eipNum int, jt *JumpTable) error {
-	enablerFn, ok := activators[eipNum]
-	if !ok {
+	enablerFn := activator(eipNum)
+	if enablerFn == nil {
 		return fmt.Errorf("undefined eip %d", eipNum)
 	}
 	enablerFn(jt)
@@ -57,12 +83,11 @@ func EnableEIP(eipNum int, jt *JumpTable) error {
 }
 
 func ValidEip(eipNum int) bool {
-	_, ok := activators[eipNum]
-	return ok
+	return activator(eipNum) != nil
 }
 func ActivateableEips() []string {
 	var nums []string
-	for k := range activators {
+	for _, k := range activatableEIPs {
 		nums = append(nums, fmt.Sprintf("%d", k))
 	}
 	sort.Strings(nums)
