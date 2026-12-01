@@ -118,6 +118,18 @@ func (t *StateTrie) GetAccount(address common.Address) (*types.StateAccount, err
 	return ret, err
 }
 
+// LookupAccount is GetAccount through Trie.Lookup: the nodes on the way are
+// read without being resolved into the trie.
+func (t *StateTrie) LookupAccount(address common.Address) (*types.StateAccount, error) {
+	res, err := t.trie.Lookup(crypto.Keccak256(address.Bytes()))
+	if res == nil || err != nil {
+		return nil, err
+	}
+	ret := new(types.StateAccount)
+	err = rlp.DecodeBytes(res, ret)
+	return ret, err
+}
+
 // GetAccountByHash does the same thing as GetAccount, however it expects an
 // account hash that is the hash of address. This constitutes an abstraction
 // leak, since the client code needs to know the key format.
@@ -147,6 +159,17 @@ func (t *StateTrie) PrefetchAccount(addresses []common.Address) error {
 // If a trie node is not found in the database, a MissingNodeError is returned.
 func (t *StateTrie) GetStorage(_ common.Address, key []byte) ([]byte, error) {
 	enc, err := t.trie.Get(crypto.Keccak256(key))
+	if err != nil || len(enc) == 0 {
+		return nil, err
+	}
+	_, content, _, err := rlp.Split(enc)
+	return content, err
+}
+
+// LookupStorage is GetStorage through Trie.Lookup: the nodes on the way are
+// read without being resolved into the trie.
+func (t *StateTrie) LookupStorage(_ common.Address, key []byte) ([]byte, error) {
+	enc, err := t.trie.Lookup(crypto.Keccak256(key))
 	if err != nil || len(enc) == 0 {
 		return nil, err
 	}

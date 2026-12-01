@@ -177,7 +177,7 @@ func NewMPTTrieReader(root common.Hash, db database.NodeDatabase) (StateReader, 
 
 // account is the inner version of Account and assumes the r.lock is already held.
 func (r *mptTrieReader) account(addr common.Address) (*types.StateAccount, error) {
-	account, err := r.mainTrie.GetAccount(addr)
+	account, err := readAccount(r.mainTrie, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func (r *mptTrieReader) Storage(addr common.Address, key common.Hash) (common.Ha
 		}
 		r.subTries[addr] = tr
 	}
-	ret, err := tr.GetStorage(addr, key.Bytes())
+	ret, err := readStorage(tr, addr, key.Bytes())
 	if err != nil {
 		return common.Hash{}, err
 	}
