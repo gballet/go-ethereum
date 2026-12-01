@@ -178,6 +178,14 @@ func (db *Database) insert(hash common.Hash, node []byte) {
 // node retrieves an encoded cached trie node from memory. If it cannot be found
 // cached, the method queries the persistent database for the content.
 func (db *Database) node(hash common.Hash) ([]byte, error) {
+	// A disk db that looks nodes up by hash directly is an in-memory one (a
+	// witness): it is asked first, ahead of the dirty set and its lock. The
+	// nodes are content-addressed, so whichever copy answers is the same.
+	if db.byHash != nil {
+		if enc := db.byHash.LegacyTrieNode(hash); len(enc) != 0 {
+			return enc, nil
+		}
+	}
 	// It doesn't make sense to retrieve the metaroot
 	if hash == (common.Hash{}) {
 		return nil, errors.New("not found")
@@ -205,13 +213,12 @@ func (db *Database) node(hash common.Hash) ([]byte, error) {
 	}
 	memcacheDirtyMissMeter.Mark(1)
 
-	// Content unavailable in memory, attempt to retrieve from disk
-	var enc []byte
+	// Content unavailable in memory, attempt to retrieve from disk (a db
+	// that reads by hash has been asked already)
 	if db.byHash != nil {
-		enc = db.byHash.LegacyTrieNode(hash)
-	} else {
-		enc = rawdb.ReadLegacyTrieNode(db.diskdb, hash)
+		return nil, errors.New("not found")
 	}
+	enc := rawdb.ReadLegacyTrieNode(db.diskdb, hash)
 	if len(enc) != 0 {
 		if db.cleans != nil {
 			db.cleans.Set(hash[:], enc)
