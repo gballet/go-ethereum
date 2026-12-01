@@ -213,6 +213,22 @@ func decodeFull(hash, elems []byte) (*fullNode, error) {
 	n.flags = nodeFlag{hash: hash}
 	var refs childRefs
 	for i := 0; i < 16; i++ {
+		// Nearly every child is an empty slot (one byte) or a hash (33): those
+		// two are taken here, the embedded nodes and the malformed go through
+		// decodeRef. On a zkVM the call alone is most of a child's cost.
+		if len(elems) > 0 {
+			switch elems[0] {
+			case 0x80:
+				elems = elems[1:]
+				continue
+			case byte(0x80 + hashLen):
+				if len(elems) > hashLen {
+					n.Children[i] = refs.ref(i, elems[1:hashLen+1])
+					elems = elems[hashLen+1:]
+					continue
+				}
+			}
+		}
 		cld, rest, err := decodeRef(elems, &refs, i)
 		if err != nil {
 			return n, wrapError(err, fmt.Sprintf("[%d]", i))
