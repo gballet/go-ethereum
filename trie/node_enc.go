@@ -17,6 +17,8 @@
 package trie
 
 import (
+	"slices"
+
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -38,14 +40,6 @@ func (n *fullNode) encode(w rlp.EncoderBuffer) {
 		}
 	}
 	w.ListEnd(offset)
-}
-
-func (n *fullnodeEncoder) reset() {
-	for i, c := range n.Children {
-		if len(c) != 0 {
-			n.Children[i] = n.Children[i][:0]
-		}
-	}
 }
 
 func (n *shortNode) encode(w rlp.EncoderBuffer) {
@@ -87,17 +81,45 @@ func (n *fullnodeEncoder) appendTo(b []byte) []byte {
 		}
 	}
 	b = appendListHeader(b, size)
+	// The payload is written into room made once: an append per child would
+	// check the capacity, and call, seventeen times over.
+	start := len(b)
+	b = slices.Grow(b, size)[:start+size]
+	p := b[start:]
 	for i, c := range n.Children {
 		switch {
 		case len(c) == 0:
-			b = append(b, 0x80)
+			p[0] = 0x80
+			p = p[1:]
 		case i == 16 || len(c) >= 32:
-			b = appendString(b, c)
+			p = p[putString(p, c):]
 		default:
-			b = append(b, c...)
+			p = p[copy(p, c):]
 		}
 	}
 	return b
+}
+
+// putString writes s as an RLP string at the start of p, which has room for
+// it, and returns the number of bytes written.
+func putString(p, s []byte) int {
+	n := len(s)
+	switch {
+	case n == 1 && s[0] < 0x80:
+		p[0] = s[0]
+		return 1
+	case n < 56:
+		p[0] = 0x80 + byte(n)
+		return 1 + copy(p[1:], s)
+	default:
+		l := intSize(uint64(n))
+		p[0] = 0xb7 + byte(l)
+		for i, v := 0, uint64(n); i < l; i++ {
+			p[l-i] = byte(v)
+			v >>= 8
+		}
+		return 1 + l + copy(p[1+l:], s)
+	}
 }
 
 // appendTo appends the RLP encoding of the extension node to b.

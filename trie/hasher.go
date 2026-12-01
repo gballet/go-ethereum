@@ -120,51 +120,57 @@ func (h *hasher) encodeShortNode(n *shortNode) []byte {
 	return h.tmp
 }
 
-// fnEncoderPool is the pool for storing shared fullNode encoder to mitigate
-// the significant memory allocation overhead.
-var fnEncoderPool = sync.Pool{
-	New: func() interface{} {
-		var enc fullnodeEncoder
-		return &enc
-	},
-}
-
 // encodeFullNode encodes the provided fullNode into the bytes. Notably, the
 // return slice must be deep-copied explicitly, otherwise the underlying slice
 // will be reused later.
 func (h *hasher) encodeFullNode(n *fullNode) []byte {
-	fn := fnEncoderPool.Get().(*fullnodeEncoder)
-	fn.reset()
-
 	if h.parallel {
-		var wg sync.WaitGroup
-		for i := 0; i < 16; i++ {
-			if n.Children[i] == nil {
-				continue
-			}
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-
-				h := newHasher(false)
-				fn.Children[i] = h.hash(n.Children[i], false)
-				returnHasherToPool(h)
-			}(i)
-		}
-		wg.Wait()
-	} else {
-		for i := 0; i < 16; i++ {
-			if child := n.Children[i]; child != nil {
-				fn.Children[i] = h.hash(child, false)
-			}
+		return h.encodeFullNodeParallel(n)
+	}
+	// The encoder lives on the stack: seventeen slice headers, which cost
+	// nothing to have and are gone with the frame (a pool cost more than the
+	// encoding on a zkVM guest).
+	var fn fullnodeEncoder
+	for i := 0; i < 16; i++ {
+		switch child := n.Children[i].(type) {
+		case nil:
+		case hashNode:
+			// Most children are hashes already: no call to find that out.
+			fn.Children[i] = child
+		default:
+			fn.Children[i] = h.hash(child, false)
 		}
 	}
 	if n.Children[16] != nil {
 		fn.Children[16] = n.Children[16].(valueNode)
 	}
 	h.tmp = fn.appendTo(h.tmp[:0])
-	fnEncoderPool.Put(fn)
+	return h.tmp
+}
 
+// encodeFullNodeParallel is encodeFullNode with the children hashed on
+// goroutines of their own.
+func (h *hasher) encodeFullNodeParallel(n *fullNode) []byte {
+	fn := new(fullnodeEncoder)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		if n.Children[i] == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+
+			h := newHasher(false)
+			fn.Children[i] = h.hash(n.Children[i], false)
+			returnHasherToPool(h)
+		}(i)
+	}
+	wg.Wait()
+	if n.Children[16] != nil {
+		fn.Children[16] = n.Children[16].(valueNode)
+	}
+	h.tmp = fn.appendTo(h.tmp[:0])
 	return h.tmp
 }
 
