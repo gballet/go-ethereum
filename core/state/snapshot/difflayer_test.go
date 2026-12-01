@@ -19,6 +19,7 @@ package snapshot
 import (
 	"bytes"
 	crand "crypto/rand"
+	"math"
 	"math/rand"
 	"testing"
 
@@ -383,5 +384,17 @@ func BenchmarkJournal(b *testing.B) {
 	}
 	for b.Loop() {
 		layer.Journal(new(bytes.Buffer))
+	}
+}
+
+// TestBloomParameters checks the bloom filter constants against the formulas
+// they were computed with.
+func TestBloomParameters(t *testing.T) {
+	size := math.Ceil(float64(aggregatorItemLimit) * math.Log(bloomTargetError) / math.Log(1/math.Pow(2, math.Log(2))))
+	if size != float64(bloomSize) {
+		t.Errorf("bloomSize = %v, want %v", bloomSize, size)
+	}
+	if funcs := math.Round((size / float64(aggregatorItemLimit)) * math.Log(2)); funcs != float64(bloomFuncs) {
+		t.Errorf("bloomFuncs = %v, want %v", bloomFuncs, funcs)
 	}
 }

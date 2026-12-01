@@ -61,24 +61,33 @@ var (
 	bloomTargetError = 0.02
 
 	// bloomSize is the ideal bloom filter size given the maximum number of items
-	// it's expected to hold and the target false positive error rate.
-	bloomSize = math.Ceil(float64(aggregatorItemLimit) * math.Log(bloomTargetError) / math.Log(1/math.Pow(2, math.Log(2))))
+	// it's expected to hold and the target false positive error rate:
+	// ceil(aggregatorItemLimit * ln(bloomTargetError) / ln(1 / 2^ln(2))). A
+	// constant, checked against that formula by TestBloomParameters: computed
+	// at package init it would cost every program the logarithms.
+	bloomSize = 813129
 
 	// bloomFuncs is the ideal number of bits a single entry should set in the
 	// bloom filter to keep its size to a minimum (given it's size and maximum
-	// entry count).
-	bloomFuncs = math.Round((bloomSize / float64(aggregatorItemLimit)) * math.Log(2))
+	// entry count): round(bloomSize / aggregatorItemLimit * ln(2)).
+	bloomFuncs = 6
 
 	// the bloom offsets are runtime constants which determines which part of the
 	// account/storage hash the hasher functions looks at, to determine the
-	// bloom key for an account/slot. This is randomized at init(), so that the
-	// global population of nodes do not all display the exact same behaviour with
-	// regards to bloom content
+	// bloom key for an account/slot. This is randomized when the first diff
+	// layer is made (see initBloomOffsets), so that the global population of
+	// nodes do not all display the exact same behaviour with regards to bloom
+	// content.
 	bloomAccountHasherOffset = 0
 	bloomStorageHasherOffset = 0
 )
 
-func init() {
+// bloomOffsetsOnce guards the bloom offsets, drawn when the first diff layer
+// (the only user of a bloom) is made rather than at package init, which a
+// process that builds no snapshot would pay for.
+var bloomOffsetsOnce sync.Once
+
+func initBloomOffsets() {
 	// Init the bloom offsets in the range [0:24] (requires 8 bytes)
 	bloomAccountHasherOffset = rand.Intn(25)
 	bloomStorageHasherOffset = rand.Intn(25)
@@ -122,6 +131,8 @@ func storageBloomHash(h0, h1 common.Hash) uint64 {
 // newDiffLayer creates a new diff on top of an existing snapshot, whether that's a low
 // level persistent database or a hierarchical diff already.
 func newDiffLayer(parent snapshot, root common.Hash, accounts map[common.Hash][]byte, storage map[common.Hash]map[common.Hash][]byte) *diffLayer {
+	bloomOffsetsOnce.Do(initBloomOffsets)
+
 	// Create the new layer with some pre-allocated data segments
 	dl := &diffLayer{
 		parent:      parent,
