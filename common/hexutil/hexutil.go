@@ -32,7 +32,6 @@ package hexutil
 
 import (
 	"encoding/hex"
-	"fmt"
 	"math/big"
 	"math/bits"
 	"strconv"
@@ -47,7 +46,7 @@ var (
 	ErrEmptyNumber   = &decError{"hex string \"0x\""}
 	ErrLeadingZero   = &decError{"hex number with leading zero digits"}
 	ErrUint64Range   = &decError{"hex number > 64 bits"}
-	ErrUintRange     = &decError{fmt.Sprintf("hex number > %d bits", bits.UintSize)}
+	ErrUintRange     = &decError{"hex number > " + strconv.Itoa(bits.UintSize) + " bits"}
 	ErrBig256Range   = &decError{"hex number > 256 bits"}
 )
 
@@ -117,21 +116,9 @@ func EncodeUint64(i uint64) string {
 	return string(strconv.AppendUint(enc, i, 16))
 }
 
-var bigWordNibbles int
-
-func init() {
-	// This is a weird way to compute the number of nibbles required for big.Word.
-	// The usual way would be to use constant arithmetic but go vet can't handle that.
-	b, _ := new(big.Int).SetString("FFFFFFFFFF", 16)
-	switch len(b.Bits()) {
-	case 1:
-		bigWordNibbles = 16
-	case 2:
-		bigWordNibbles = 8
-	default:
-		panic("weird big.Word size")
-	}
-}
+// bigWordNibbles is the number of hex digits in a big.Word: 16 on a 64-bit
+// platform, 8 on a 32-bit one.
+const bigWordNibbles = 8 << (uint64(^big.Word(0)) >> 63)
 
 // DecodeBig decodes a hex string with 0x prefix as a quantity.
 // Numbers larger than 256 bits are not accepted.

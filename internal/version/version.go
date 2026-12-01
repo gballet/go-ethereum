@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/version"
@@ -29,10 +30,10 @@ import (
 const ourPath = "github.com/ethereum/go-ethereum" // Path to our module
 
 // Family holds the textual version string for major.minor
-var Family = fmt.Sprintf("%d.%d", version.Major, version.Minor)
+var Family = strconv.Itoa(version.Major) + "." + strconv.Itoa(version.Minor)
 
 // Semantic holds the textual version string for major.minor.patch.
-var Semantic = fmt.Sprintf("%d.%d.%d", version.Major, version.Minor, version.Patch)
+var Semantic = Family + "." + strconv.Itoa(version.Patch)
 
 // WithMeta holds the textual version string including the metadata.
 var WithMeta = func() string {
