@@ -14,6 +14,11 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
+// A zkVM guest parses the GODEBUG defaults at start-up; the settings the
+// go.mod's Go version would keep at their older values are none it uses, so
+// the baseline is the toolchain's and the list is empty.
+//
+//go:debug default=go1.26
 package main
 
 import (
