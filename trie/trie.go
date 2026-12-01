@@ -387,14 +387,20 @@ func (t *Trie) update(key, value []byte) error {
 	t.unhashed++
 	t.uncommitted++
 	k := keybytesToHex(key)
+	// The path to the node being visited, extended by appending as the
+	// walk descends. With room for the whole key the appends allocate
+	// nothing; they may overwrite each other's tails, as a path is only used
+	// while its node is visited (tracked by copying, or named in an error
+	// that ends the walk).
+	prefix := make([]byte, 0, len(k))
 	if len(value) != 0 {
-		_, n, err := t.insert(t.root, nil, k, valueNode(value))
+		_, n, err := t.insert(t.root, prefix, k, valueNode(value))
 		if err != nil {
 			return err
 		}
 		t.root = n
 	} else {
-		_, n, err := t.delete(t.root, nil, k)
+		_, n, err := t.delete(t.root, prefix, k)
 		if err != nil {
 			return err
 		}
