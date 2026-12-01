@@ -123,7 +123,7 @@ type PrevalueTracer struct {
 	paths   []byte // the recorded paths, back to back
 	entries []prevalueEntry
 	data    map[string][]byte // built from entries on first lookup; nil until then
-	lock    sync.RWMutex
+	lock    sync.Mutex        // every operation may build the index: no reader/writer distinction
 }
 
 // prevalueEntry is a recorded node: its path is paths[start:end].
@@ -218,8 +218,8 @@ func (t *PrevalueTracer) Reset() {
 
 // Copy returns a copied prevalueTracer instance.
 func (t *PrevalueTracer) Copy() *PrevalueTracer {
-	t.lock.RLock()
-	defer t.lock.RUnlock()
+	t.lock.Lock()
+	defer t.lock.Unlock()
 
 	// Shadow clone is used, as the cached trie node values are immutable
 	return &PrevalueTracer{
