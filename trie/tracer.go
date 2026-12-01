@@ -142,10 +142,9 @@ func NewPrevalueTracer() *PrevalueTracer {
 // as it is not deep-copied.
 func (t *PrevalueTracer) Put(path []byte, val []byte) {
 	t.lock.Lock()
-	defer t.lock.Unlock()
-
 	if t.data != nil {
 		t.data[string(path)] = val
+		t.lock.Unlock()
 		return
 	}
 	if t.entries == nil {
@@ -157,6 +156,7 @@ func (t *PrevalueTracer) Put(path []byte, val []byte) {
 	start := len(t.paths)
 	t.paths = append(t.paths, path...)
 	t.entries = append(t.entries, prevalueEntry{start, len(t.paths), val})
+	t.lock.Unlock()
 }
 
 // index builds the map from the recorded entries, once. The lock must be held
