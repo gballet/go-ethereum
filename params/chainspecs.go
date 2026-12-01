@@ -20,7 +20,6 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"math/big"
 )
 
 //go:generate go run gen_chainspecs.go
@@ -39,7 +38,7 @@ var chainspecs embed.FS
 // the literal is missing (gen_chainspecs.go itself runs in that state), the
 // decoded JSON file.
 func readChainSpec(filename string) *ChainConfig {
-	if spec, ok := chainSpecs[filename]; ok {
+	if spec := chainSpec(filename); spec != nil {
 		return spec
 	}
 	return decodeChainSpec(filename)
@@ -63,12 +62,3 @@ func decodeChainSpec(filename string) *ChainConfig {
 }
 
 var BloatnetChainConfig = readChainSpec("chainspecs/bloatnet.json")
-
-// mustParseBig is for the generated literals of values beyond int64.
-func mustParseBig(s string) *big.Int {
-	v, ok := new(big.Int).SetString(s, 10)
-	if !ok {
-		panic("invalid big integer literal " + s)
-	}
-	return v
-}

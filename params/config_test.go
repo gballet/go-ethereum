@@ -216,3 +216,15 @@ func TestCheckConfigForkOrderBPO(t *testing.T) {
 		})
 	}
 }
+
+// TestNetworkNames checks that NetworkNames is keyed by the configs' chain IDs.
+func TestNetworkNames(t *testing.T) {
+	for _, c := range []struct {
+		config *ChainConfig
+		name   string
+	}{{MainnetChainConfig, "mainnet"}, {SepoliaChainConfig, "sepolia"}, {HoodiChainConfig, "hoodi"}} {
+		if have := NetworkNames[c.config.ChainID.String()]; have != c.name {
+			t.Errorf("chain %s: NetworkNames has %q, want %q", c.config.ChainID, have, c.name)
+		}
+	}
+}

@@ -29,12 +29,9 @@ func TestChainspecsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != len(chainSpecs) {
-		t.Fatalf("%d spec files, %d generated literals: run go generate", len(files), len(chainSpecs))
-	}
 	for _, file := range files {
-		generated, ok := chainSpecs[file]
-		if !ok {
+		generated := chainSpec(file)
+		if generated == nil {
 			t.Fatalf("%s has no generated literal: run go generate", file)
 		}
 		want, err := json.Marshal(decodeChainSpec(file))

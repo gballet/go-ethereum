@@ -8,194 +8,203 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// The chain specs of chainspecs/*.json as literals (see readChainSpec).
+// chainSpec returns the chain spec of chainspecs/*.json as a literal (see
+// readChainSpec), nil for an unknown file. A switch rather than a map: a
+// map literal is built at package init, which every program pays for.
 // The numbers point into the arrays below, so that building the specs
-// allocates nothing: a process pays for every allocation at package init.
-var chainSpecs = map[string]*ChainConfig{
-	"chainspecs/bloatnet.json": {
-		ChainID:                 &chainSpecBigs[0],
-		HomesteadBlock:          &chainSpecBigs[1],
-		DAOForkBlock:            &chainSpecBigs[2],
-		DAOForkSupport:          true,
-		EIP150Block:             &chainSpecBigs[3],
-		EIP155Block:             &chainSpecBigs[4],
-		EIP158Block:             &chainSpecBigs[5],
-		ByzantiumBlock:          &chainSpecBigs[6],
-		ConstantinopleBlock:     &chainSpecBigs[7],
-		PetersburgBlock:         &chainSpecBigs[8],
-		IstanbulBlock:           &chainSpecBigs[9],
-		MuirGlacierBlock:        &chainSpecBigs[10],
-		BerlinBlock:             &chainSpecBigs[11],
-		LondonBlock:             &chainSpecBigs[12],
-		ArrowGlacierBlock:       &chainSpecBigs[13],
-		GrayGlacierBlock:        &chainSpecBigs[14],
-		ShanghaiTime:            &chainSpecUint64s[0],
-		CancunTime:              &chainSpecUint64s[1],
-		PragueTime:              &chainSpecUint64s[2],
-		TerminalTotalDifficulty: mustParseBig("58750000000000000000000"),
-		DepositContractAddress:  common.HexToAddress("0x00000000219ab540356cBB839Cbe05303d7705Fa"),
-		Ethash:                  &EthashConfig{},
-		BlobScheduleConfig: &BlobScheduleConfig{
-			Cancun: &BlobConfig{
-				Target:         3,
-				Max:            6,
-				UpdateFraction: 3338477,
+// allocates nothing.
+func chainSpec(filename string) *ChainConfig {
+	switch filename {
+	case "chainspecs/bloatnet.json":
+		return &ChainConfig{
+			ChainID:                 &chainSpecBigs[0],
+			HomesteadBlock:          &chainSpecBigs[1],
+			DAOForkBlock:            &chainSpecBigs[2],
+			DAOForkSupport:          true,
+			EIP150Block:             &chainSpecBigs[3],
+			EIP155Block:             &chainSpecBigs[4],
+			EIP158Block:             &chainSpecBigs[5],
+			ByzantiumBlock:          &chainSpecBigs[6],
+			ConstantinopleBlock:     &chainSpecBigs[7],
+			PetersburgBlock:         &chainSpecBigs[8],
+			IstanbulBlock:           &chainSpecBigs[9],
+			MuirGlacierBlock:        &chainSpecBigs[10],
+			BerlinBlock:             &chainSpecBigs[11],
+			LondonBlock:             &chainSpecBigs[12],
+			ArrowGlacierBlock:       &chainSpecBigs[13],
+			GrayGlacierBlock:        &chainSpecBigs[14],
+			ShanghaiTime:            &chainSpecUint64s[0],
+			CancunTime:              &chainSpecUint64s[1],
+			PragueTime:              &chainSpecUint64s[2],
+			TerminalTotalDifficulty: new(big.Int).SetBytes([]byte{0x0c, 0x70, 0xd8, 0x08, 0xa1, 0x28, 0xd7, 0x38, 0x00, 0x00}),                                              /* 58750000000000000000000 */
+			DepositContractAddress:  common.Address{0x00, 0x00, 0x00, 0x00, 0x21, 0x9a, 0xb5, 0x40, 0x35, 0x6c, 0xbb, 0x83, 0x9c, 0xbe, 0x05, 0x30, 0x3d, 0x77, 0x05, 0xfa}, /* 0x00000000219ab540356cBB839Cbe05303d7705Fa */
+			Ethash:                  &EthashConfig{},
+			BlobScheduleConfig: &BlobScheduleConfig{
+				Cancun: &BlobConfig{
+					Target:         3,
+					Max:            6,
+					UpdateFraction: 3338477,
+				},
+				Prague: &BlobConfig{
+					Target:         6,
+					Max:            9,
+					UpdateFraction: 5007716,
+				},
 			},
-			Prague: &BlobConfig{
-				Target:         6,
-				Max:            9,
-				UpdateFraction: 5007716,
+		}
+	case "chainspecs/hoodi.json":
+		return &ChainConfig{
+			ChainID:                 &chainSpecBigs[15],
+			HomesteadBlock:          &chainSpecBigs[16],
+			DAOForkSupport:          true,
+			EIP150Block:             &chainSpecBigs[17],
+			EIP155Block:             &chainSpecBigs[18],
+			EIP158Block:             &chainSpecBigs[19],
+			EIP170Block:             &chainSpecBigs[20],
+			ByzantiumBlock:          &chainSpecBigs[21],
+			ConstantinopleBlock:     &chainSpecBigs[22],
+			PetersburgBlock:         &chainSpecBigs[23],
+			IstanbulBlock:           &chainSpecBigs[24],
+			MuirGlacierBlock:        &chainSpecBigs[25],
+			BerlinBlock:             &chainSpecBigs[26],
+			LondonBlock:             &chainSpecBigs[27],
+			MergeNetsplitBlock:      &chainSpecBigs[28],
+			ShanghaiTime:            &chainSpecUint64s[3],
+			CancunTime:              &chainSpecUint64s[4],
+			PragueTime:              &chainSpecUint64s[5],
+			OsakaTime:               &chainSpecUint64s[6],
+			BPO1Time:                &chainSpecUint64s[7],
+			BPO2Time:                &chainSpecUint64s[8],
+			AmsterdamTime:           &chainSpecUint64s[9],
+			TerminalTotalDifficulty: &chainSpecBigs[29],
+			DepositContractAddress:  common.Address{0x00, 0x00, 0x00, 0x00, 0x21, 0x9a, 0xb5, 0x40, 0x35, 0x6c, 0xbb, 0x83, 0x9c, 0xbe, 0x05, 0x30, 0x3d, 0x77, 0x05, 0xfa}, /* 0x00000000219ab540356cBB839Cbe05303d7705Fa */
+			Ethash:                  &EthashConfig{},
+			BlobScheduleConfig: &BlobScheduleConfig{
+				Cancun: &BlobConfig{
+					Target:         3,
+					Max:            6,
+					UpdateFraction: 3338477,
+				},
+				Prague: &BlobConfig{
+					Target:         6,
+					Max:            9,
+					UpdateFraction: 5007716,
+				},
+				BPO1: &BlobConfig{
+					Target:         10,
+					Max:            15,
+					UpdateFraction: 8346193,
+				},
+				BPO2: &BlobConfig{
+					Target:         14,
+					Max:            21,
+					UpdateFraction: 11684671,
+				},
 			},
-		},
-	},
-	"chainspecs/hoodi.json": {
-		ChainID:                 &chainSpecBigs[15],
-		HomesteadBlock:          &chainSpecBigs[16],
-		DAOForkSupport:          true,
-		EIP150Block:             &chainSpecBigs[17],
-		EIP155Block:             &chainSpecBigs[18],
-		EIP158Block:             &chainSpecBigs[19],
-		EIP170Block:             &chainSpecBigs[20],
-		ByzantiumBlock:          &chainSpecBigs[21],
-		ConstantinopleBlock:     &chainSpecBigs[22],
-		PetersburgBlock:         &chainSpecBigs[23],
-		IstanbulBlock:           &chainSpecBigs[24],
-		MuirGlacierBlock:        &chainSpecBigs[25],
-		BerlinBlock:             &chainSpecBigs[26],
-		LondonBlock:             &chainSpecBigs[27],
-		MergeNetsplitBlock:      &chainSpecBigs[28],
-		ShanghaiTime:            &chainSpecUint64s[3],
-		CancunTime:              &chainSpecUint64s[4],
-		PragueTime:              &chainSpecUint64s[5],
-		OsakaTime:               &chainSpecUint64s[6],
-		BPO1Time:                &chainSpecUint64s[7],
-		BPO2Time:                &chainSpecUint64s[8],
-		AmsterdamTime:           &chainSpecUint64s[9],
-		TerminalTotalDifficulty: &chainSpecBigs[29],
-		DepositContractAddress:  common.HexToAddress("0x00000000219ab540356cBB839Cbe05303d7705Fa"),
-		Ethash:                  &EthashConfig{},
-		BlobScheduleConfig: &BlobScheduleConfig{
-			Cancun: &BlobConfig{
-				Target:         3,
-				Max:            6,
-				UpdateFraction: 3338477,
+		}
+	case "chainspecs/mainnet.json":
+		return &ChainConfig{
+			ChainID:                 &chainSpecBigs[30],
+			HomesteadBlock:          &chainSpecBigs[31],
+			DAOForkBlock:            &chainSpecBigs[32],
+			DAOForkSupport:          true,
+			EIP150Block:             &chainSpecBigs[33],
+			EIP155Block:             &chainSpecBigs[34],
+			EIP158Block:             &chainSpecBigs[35],
+			EIP170Block:             &chainSpecBigs[36],
+			ByzantiumBlock:          &chainSpecBigs[37],
+			ConstantinopleBlock:     &chainSpecBigs[38],
+			PetersburgBlock:         &chainSpecBigs[39],
+			IstanbulBlock:           &chainSpecBigs[40],
+			MuirGlacierBlock:        &chainSpecBigs[41],
+			BerlinBlock:             &chainSpecBigs[42],
+			LondonBlock:             &chainSpecBigs[43],
+			ArrowGlacierBlock:       &chainSpecBigs[44],
+			GrayGlacierBlock:        &chainSpecBigs[45],
+			ShanghaiTime:            &chainSpecUint64s[10],
+			CancunTime:              &chainSpecUint64s[11],
+			PragueTime:              &chainSpecUint64s[12],
+			OsakaTime:               &chainSpecUint64s[13],
+			BPO1Time:                &chainSpecUint64s[14],
+			BPO2Time:                &chainSpecUint64s[15],
+			TerminalTotalDifficulty: new(big.Int).SetBytes([]byte{0x0c, 0x70, 0xd8, 0x08, 0xa1, 0x28, 0xd7, 0x38, 0x00, 0x00}),                                              /* 58750000000000000000000 */
+			DepositContractAddress:  common.Address{0x00, 0x00, 0x00, 0x00, 0x21, 0x9a, 0xb5, 0x40, 0x35, 0x6c, 0xbb, 0x83, 0x9c, 0xbe, 0x05, 0x30, 0x3d, 0x77, 0x05, 0xfa}, /* 0x00000000219ab540356cBB839Cbe05303d7705Fa */
+			Ethash:                  &EthashConfig{},
+			BlobScheduleConfig: &BlobScheduleConfig{
+				Cancun: &BlobConfig{
+					Target:         3,
+					Max:            6,
+					UpdateFraction: 3338477,
+				},
+				Prague: &BlobConfig{
+					Target:         6,
+					Max:            9,
+					UpdateFraction: 5007716,
+				},
+				BPO1: &BlobConfig{
+					Target:         10,
+					Max:            15,
+					UpdateFraction: 8346193,
+				},
+				BPO2: &BlobConfig{
+					Target:         14,
+					Max:            21,
+					UpdateFraction: 11684671,
+				},
 			},
-			Prague: &BlobConfig{
-				Target:         6,
-				Max:            9,
-				UpdateFraction: 5007716,
+		}
+	case "chainspecs/sepolia.json":
+		return &ChainConfig{
+			ChainID:                 &chainSpecBigs[46],
+			HomesteadBlock:          &chainSpecBigs[47],
+			DAOForkSupport:          true,
+			EIP150Block:             &chainSpecBigs[48],
+			EIP155Block:             &chainSpecBigs[49],
+			EIP158Block:             &chainSpecBigs[50],
+			EIP170Block:             &chainSpecBigs[51],
+			ByzantiumBlock:          &chainSpecBigs[52],
+			ConstantinopleBlock:     &chainSpecBigs[53],
+			PetersburgBlock:         &chainSpecBigs[54],
+			IstanbulBlock:           &chainSpecBigs[55],
+			MuirGlacierBlock:        &chainSpecBigs[56],
+			BerlinBlock:             &chainSpecBigs[57],
+			LondonBlock:             &chainSpecBigs[58],
+			MergeNetsplitBlock:      &chainSpecBigs[59],
+			ShanghaiTime:            &chainSpecUint64s[16],
+			CancunTime:              &chainSpecUint64s[17],
+			PragueTime:              &chainSpecUint64s[18],
+			OsakaTime:               &chainSpecUint64s[19],
+			BPO1Time:                &chainSpecUint64s[20],
+			BPO2Time:                &chainSpecUint64s[21],
+			AmsterdamTime:           &chainSpecUint64s[22],
+			TerminalTotalDifficulty: &chainSpecBigs[60],
+			DepositContractAddress:  common.Address{0x7f, 0x02, 0xc3, 0xe3, 0xc9, 0x8b, 0x13, 0x30, 0x55, 0xb8, 0xb3, 0x48, 0xb2, 0xac, 0x62, 0x56, 0x69, 0xed, 0x29, 0x5d}, /* 0x7f02C3E3c98b133055B8B348B2Ac625669Ed295D */
+			Ethash:                  &EthashConfig{},
+			BlobScheduleConfig: &BlobScheduleConfig{
+				Cancun: &BlobConfig{
+					Target:         3,
+					Max:            6,
+					UpdateFraction: 3338477,
+				},
+				Prague: &BlobConfig{
+					Target:         6,
+					Max:            9,
+					UpdateFraction: 5007716,
+				},
+				BPO1: &BlobConfig{
+					Target:         10,
+					Max:            15,
+					UpdateFraction: 8346193,
+				},
+				BPO2: &BlobConfig{
+					Target:         14,
+					Max:            21,
+					UpdateFraction: 11684671,
+				},
 			},
-			BPO1: &BlobConfig{
-				Target:         10,
-				Max:            15,
-				UpdateFraction: 8346193,
-			},
-			BPO2: &BlobConfig{
-				Target:         14,
-				Max:            21,
-				UpdateFraction: 11684671,
-			},
-		},
-	},
-	"chainspecs/mainnet.json": {
-		ChainID:                 &chainSpecBigs[30],
-		HomesteadBlock:          &chainSpecBigs[31],
-		DAOForkBlock:            &chainSpecBigs[32],
-		DAOForkSupport:          true,
-		EIP150Block:             &chainSpecBigs[33],
-		EIP155Block:             &chainSpecBigs[34],
-		EIP158Block:             &chainSpecBigs[35],
-		EIP170Block:             &chainSpecBigs[36],
-		ByzantiumBlock:          &chainSpecBigs[37],
-		ConstantinopleBlock:     &chainSpecBigs[38],
-		PetersburgBlock:         &chainSpecBigs[39],
-		IstanbulBlock:           &chainSpecBigs[40],
-		MuirGlacierBlock:        &chainSpecBigs[41],
-		BerlinBlock:             &chainSpecBigs[42],
-		LondonBlock:             &chainSpecBigs[43],
-		ArrowGlacierBlock:       &chainSpecBigs[44],
-		GrayGlacierBlock:        &chainSpecBigs[45],
-		ShanghaiTime:            &chainSpecUint64s[10],
-		CancunTime:              &chainSpecUint64s[11],
-		PragueTime:              &chainSpecUint64s[12],
-		OsakaTime:               &chainSpecUint64s[13],
-		BPO1Time:                &chainSpecUint64s[14],
-		BPO2Time:                &chainSpecUint64s[15],
-		TerminalTotalDifficulty: mustParseBig("58750000000000000000000"),
-		DepositContractAddress:  common.HexToAddress("0x00000000219ab540356cBB839Cbe05303d7705Fa"),
-		Ethash:                  &EthashConfig{},
-		BlobScheduleConfig: &BlobScheduleConfig{
-			Cancun: &BlobConfig{
-				Target:         3,
-				Max:            6,
-				UpdateFraction: 3338477,
-			},
-			Prague: &BlobConfig{
-				Target:         6,
-				Max:            9,
-				UpdateFraction: 5007716,
-			},
-			BPO1: &BlobConfig{
-				Target:         10,
-				Max:            15,
-				UpdateFraction: 8346193,
-			},
-			BPO2: &BlobConfig{
-				Target:         14,
-				Max:            21,
-				UpdateFraction: 11684671,
-			},
-		},
-	},
-	"chainspecs/sepolia.json": {
-		ChainID:                 &chainSpecBigs[46],
-		HomesteadBlock:          &chainSpecBigs[47],
-		DAOForkSupport:          true,
-		EIP150Block:             &chainSpecBigs[48],
-		EIP155Block:             &chainSpecBigs[49],
-		EIP158Block:             &chainSpecBigs[50],
-		EIP170Block:             &chainSpecBigs[51],
-		ByzantiumBlock:          &chainSpecBigs[52],
-		ConstantinopleBlock:     &chainSpecBigs[53],
-		PetersburgBlock:         &chainSpecBigs[54],
-		IstanbulBlock:           &chainSpecBigs[55],
-		MuirGlacierBlock:        &chainSpecBigs[56],
-		BerlinBlock:             &chainSpecBigs[57],
-		LondonBlock:             &chainSpecBigs[58],
-		MergeNetsplitBlock:      &chainSpecBigs[59],
-		ShanghaiTime:            &chainSpecUint64s[16],
-		CancunTime:              &chainSpecUint64s[17],
-		PragueTime:              &chainSpecUint64s[18],
-		OsakaTime:               &chainSpecUint64s[19],
-		BPO1Time:                &chainSpecUint64s[20],
-		BPO2Time:                &chainSpecUint64s[21],
-		AmsterdamTime:           &chainSpecUint64s[22],
-		TerminalTotalDifficulty: &chainSpecBigs[60],
-		DepositContractAddress:  common.HexToAddress("0x7f02C3E3c98b133055B8B348B2Ac625669Ed295D"),
-		Ethash:                  &EthashConfig{},
-		BlobScheduleConfig: &BlobScheduleConfig{
-			Cancun: &BlobConfig{
-				Target:         3,
-				Max:            6,
-				UpdateFraction: 3338477,
-			},
-			Prague: &BlobConfig{
-				Target:         6,
-				Max:            9,
-				UpdateFraction: 5007716,
-			},
-			BPO1: &BlobConfig{
-				Target:         10,
-				Max:            15,
-				UpdateFraction: 8346193,
-			},
-			BPO2: &BlobConfig{
-				Target:         14,
-				Max:            21,
-				UpdateFraction: 11684671,
-			},
-		},
-	},
+		}
+	}
+	return nil
 }
 
 var chainSpecWords [61]big.Word
