@@ -164,17 +164,18 @@ func decodeNodeUnsafe(hash, buf []byte) (node, error) {
 		return nil, fmt.Errorf("decode error: %v", err)
 	}
 	// A short node is a list of two elements, a full node one of seventeen:
-	// whether a third follows the second tells them apart, and decodeFull
-	// checks its count. Counting the seventeen up front would split every
-	// element twice.
-	_, _, rest, err := rlp.Split(elems)
-	if err == nil {
-		_, _, rest, err = rlp.Split(rest)
-	}
+	// whether a third follows the second tells them apart, and the decoders
+	// validate the elements as they take them. Counting the seventeen up
+	// front would split every element twice.
+	first, err := rlpItemLen(elems)
 	if err != nil {
 		return nil, fmt.Errorf("invalid node list: %v", err)
 	}
-	if len(rest) == 0 {
+	second, err := rlpItemLen(elems[first:])
+	if err != nil {
+		return nil, fmt.Errorf("invalid node list: %v", err)
+	}
+	if first+second == len(elems) {
 		n, err := decodeShort(hash, elems)
 		return n, wrapError(err, "short")
 	}
