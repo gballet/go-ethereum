@@ -47,35 +47,35 @@ var (
 	// calcDifficultyEip5133 is the difficulty adjustment algorithm as specified by EIP 5133.
 	// It offsets the bomb a total of 11.4M blocks.
 	// Specification EIP-5133: https://eips.ethereum.org/EIPS/eip-5133
-	calcDifficultyEip5133 = makeDifficultyCalculator(big.NewInt(11_400_000))
+	calcDifficultyEip5133 = bombDelayedCalculator(11_400_000)
 
 	// calcDifficultyEip4345 is the difficulty adjustment algorithm as specified by EIP 4345.
 	// It offsets the bomb a total of 10.7M blocks.
 	// Specification EIP-4345: https://eips.ethereum.org/EIPS/eip-4345
-	calcDifficultyEip4345 = makeDifficultyCalculator(big.NewInt(10_700_000))
+	calcDifficultyEip4345 = bombDelayedCalculator(10_700_000)
 
 	// calcDifficultyEip3554 is the difficulty adjustment algorithm as specified by EIP 3554.
 	// It offsets the bomb a total of 9.7M blocks.
 	// Specification EIP-3554: https://eips.ethereum.org/EIPS/eip-3554
-	calcDifficultyEip3554 = makeDifficultyCalculator(big.NewInt(9700000))
+	calcDifficultyEip3554 = bombDelayedCalculator(9700000)
 
 	// calcDifficultyEip2384 is the difficulty adjustment algorithm as specified by EIP 2384.
 	// It offsets the bomb 4M blocks from Constantinople, so in total 9M blocks.
 	// Specification EIP-2384: https://eips.ethereum.org/EIPS/eip-2384
-	calcDifficultyEip2384 = makeDifficultyCalculator(big.NewInt(9000000))
+	calcDifficultyEip2384 = bombDelayedCalculator(9000000)
 
 	// calcDifficultyConstantinople is the difficulty adjustment algorithm for Constantinople.
 	// It returns the difficulty that a new block should have when created at time given the
 	// parent block's time and difficulty. The calculation uses the Byzantium rules, but with
 	// bomb offset 5M.
 	// Specification EIP-1234: https://eips.ethereum.org/EIPS/eip-1234
-	calcDifficultyConstantinople = makeDifficultyCalculator(big.NewInt(5000000))
+	calcDifficultyConstantinople = bombDelayedCalculator(5000000)
 
 	// calcDifficultyByzantium is the difficulty adjustment algorithm. It returns
 	// the difficulty that a new block should have when created at time given the
 	// parent block's time and difficulty. The calculation uses the Byzantium rules.
 	// Specification EIP-649: https://eips.ethereum.org/EIPS/eip-649
-	calcDifficultyByzantium = makeDifficultyCalculator(big.NewInt(3000000))
+	calcDifficultyByzantium = bombDelayedCalculator(3000000)
 )
 
 // Various error messages to mark blocks invalid. These should be private to
@@ -312,17 +312,17 @@ func CalcDifficulty(config *params.ChainConfig, time uint64, parent *types.Heade
 	next := new(big.Int).Add(parent.Number, big1)
 	switch {
 	case config.IsGrayGlacier(next):
-		return calcDifficultyEip5133(time, parent)
+		return calcDifficultyEip5133.calc(time, parent)
 	case config.IsArrowGlacier(next):
-		return calcDifficultyEip4345(time, parent)
+		return calcDifficultyEip4345.calc(time, parent)
 	case config.IsLondon(next):
-		return calcDifficultyEip3554(time, parent)
+		return calcDifficultyEip3554.calc(time, parent)
 	case config.IsMuirGlacier(next):
-		return calcDifficultyEip2384(time, parent)
+		return calcDifficultyEip2384.calc(time, parent)
 	case config.IsConstantinople(next):
-		return calcDifficultyConstantinople(time, parent)
+		return calcDifficultyConstantinople.calc(time, parent)
 	case config.IsByzantium(next):
-		return calcDifficultyByzantium(time, parent)
+		return calcDifficultyByzantium.calc(time, parent)
 	case config.IsHomestead(next):
 		return calcDifficultyHomestead(time, parent)
 	default:
@@ -343,11 +343,16 @@ var (
 // makeDifficultyCalculator creates a difficultyCalculator with the given bomb-delay.
 // the difficulty is calculated with Byzantium rules, which differs from Homestead in
 // how uncles affect the calculation
-func makeDifficultyCalculator(bombDelay *big.Int) func(time uint64, parent *types.Header) *big.Int {
+// bombDelayedCalculator is the Byzantium difficulty algorithm with the ice-age
+// bomb delayed by this many blocks. A value with a method rather than a closure
+// built at package init, which every program pays for.
+type bombDelayedCalculator uint64
+
+func (bombDelay bombDelayedCalculator) calc(time uint64, parent *types.Header) *big.Int {
 	// Note, the calculations below looks at the parent number, which is 1 below
 	// the block number. Thus we remove one from the delay given
-	bombDelayFromParent := new(big.Int).Sub(bombDelay, big1)
-	return func(time uint64, parent *types.Header) *big.Int {
+	bombDelayFromParent := new(big.Int).SetUint64(uint64(bombDelay) - 1)
+	{
 		// https://github.com/ethereum/EIPs/issues/100.
 		// algorithm:
 		// diff = (parent_diff +
@@ -491,6 +496,13 @@ func calcDifficultyFrontier(time uint64, parent *types.Header) *big.Int {
 var FrontierDifficultyCalculator = calcDifficultyFrontier
 var HomesteadDifficultyCalculator = calcDifficultyHomestead
 var DynamicDifficultyCalculator = makeDifficultyCalculator
+
+// makeDifficultyCalculator returns the Byzantium difficulty algorithm with the
+// bomb delayed by bombDelay blocks, as a function (for the fuzzers and tests;
+// the forks' calculators are bombDelayedCalculator values).
+func makeDifficultyCalculator(bombDelay *big.Int) func(time uint64, parent *types.Header) *big.Int {
+	return bombDelayedCalculator(bombDelay.Uint64()).calc
+}
 
 // Prepare implements consensus.Engine, initializing the difficulty field of a
 // header to conform to the ethash protocol. The changes are done inline.
