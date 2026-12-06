@@ -46,3 +46,5 @@ replace github.com/holiman/bloomfilter/v2 => ./mocks/bloomfilter
 replace github.com/VictoriaMetrics/fastcache => ./mocks/fastcache
 
 replace github.com/golang/snappy => ./mocks/snappy
+
+replace github.com/klauspost/cpuid/v2 => ./mocks/cpuid
