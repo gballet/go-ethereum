@@ -198,6 +198,11 @@ func (buf *encBuffer) listEnd(index int) {
 }
 
 func (buf *encBuffer) encode(val interface{}) error {
+	if b, ok := val.([]byte); ok {
+		// A byte slice is a string whatever the type cache holds.
+		buf.writeBytes(b)
+		return nil
+	}
 	rval := reflect.ValueOf(val)
 	if enc, ok := val.(Encoder); ok && (rval.Kind() != reflect.Pointer || !rval.IsNil()) && rval.Type() != u256IntPtr {
 		// A value with an EncodeRLP of its own needs no type cache lookup: the
