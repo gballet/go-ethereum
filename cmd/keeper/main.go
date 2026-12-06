@@ -29,6 +29,7 @@ import (
 	"runtime/debug"
 	"slices"
 
+	_ "github.com/ethereum/go-ethereum/cmd/keeper/internal/growstack"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/stateless"
@@ -163,7 +164,6 @@ func init() {
 }
 
 func main() {
-	growStack()
 	input := getInput()
 	payload, err := decodePayload(input)
 	if err != nil {
@@ -192,19 +192,3 @@ func main() {
 		os.Exit(12)
 	}
 }
-
-// growStack grows the goroutine's stack to its working size while the stack
-// is two frames deep. Go grows a stack by copying it and adjusting every
-// frame, which deep in the EVM cost a zkVM guest some 350,000 instructions
-// per doubling, three doublings on the example block; a frame this large
-// grows it now, in one go, at under half of one. (The stack is never
-// shrunk: the garbage collector, which would, is off.)
-//
-//go:noinline
-func growStack() byte {
-	var frame [120 << 10]byte
-	return touch(frame[:])
-}
-
-//go:noinline
-func touch(b []byte) byte { return b[0] + b[len(b)-1] }
