@@ -18,13 +18,18 @@
 
 // On the host, precompilecheck packs the precompile test vectors of
 // core/vm/testdata/precompiles into the stream the guest build of this
-// program (-tags zisk,zkvm, GOOS=wasip1 GOARCH=wasm) reads on stdin, so that
-// the ZisK implementations of the precompiles can be checked against the same
-// vectors as the Go ones:
+// program (-tags zisk,zkvm) reads, so that the ZisK implementations of the
+// precompiles can be checked against the same vectors as the Go ones. The
+// wasm guest (GOOS=wasip1 GOARCH=wasm) reads the stream on stdin:
 //
 //	go run ./cmd/keeper/internal/precompilecheck > vectors.bin
 //	GOOS=wasip1 GOARCH=wasm go build -tags zisk,zkvm -o check.wasm ./cmd/keeper/internal/precompilecheck
 //	ziskemu --elf check.wasm -i <vectors.bin, 8-byte LE length prefix, padded to 8>
+//
+// The RISC-V guest (built like the keeper itself, see cmd/keeper/zisk) has it
+// as its input:
+//
+//	ziskemu --elf check.elf --legacy-inputs vectors.bin
 //
 // Each record is: kind (0 = must succeed, 1 = must fail), the precompile
 // address (1 byte), the name, the input and, for kind 0, the expected output,

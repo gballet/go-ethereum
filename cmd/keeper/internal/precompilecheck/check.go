@@ -24,7 +24,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"math/big"
 	"os"
 
@@ -34,9 +33,9 @@ import (
 )
 
 func main() {
-	data, err := io.ReadAll(os.Stdin)
+	data, err := readVectors()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "stdin:", err)
+		fmt.Fprintln(os.Stderr, "reading the vectors:", err)
 		os.Exit(2)
 	}
 	passed, failed := 0, 0
