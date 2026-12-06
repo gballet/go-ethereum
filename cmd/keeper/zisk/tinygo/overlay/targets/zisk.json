@@ -1,0 +1,12 @@
+{
+	"inherits": ["riscv64"],
+	"features": "+64bit,+a,+m,+zaamo,+zalrsc,+zicsr,+zmmul,-relax",
+	"build-tags": ["zisk"],
+	"cflags": ["-march=rv64ima_zicsr", "-mabi=lp64"],
+	"code-model": "medium",
+	"gc": "leaking",
+	"scheduler": "tasks",
+	"default-stack-size": 2097152,
+	"linkerscript": "targets/zisk.ld",
+	"extra-files": ["src/runtime/zisk_mem.S"]
+}
