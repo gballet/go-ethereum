@@ -136,11 +136,11 @@ func SignSetCode(prv *ecdsa.PrivateKey, auth SetCodeAuthorization) (SetCodeAutho
 
 // SigHash returns the hash of SetCodeAuthorization for signing.
 func (a *SetCodeAuthorization) SigHash() common.Hash {
-	return prefixedRlpHash(0x05, []any{
-		a.ChainID,
-		a.Address,
-		a.Nonce,
-	})
+	e := newSigEncoder(0x05)
+	e.WriteUint256(&a.ChainID)
+	e.WriteBytes(a.Address[:])
+	e.WriteUint64(a.Nonce)
+	return e.hash()
 }
 
 // Authority recovers the the authorizing account of an authorization.
@@ -255,18 +255,16 @@ func (tx *SetCodeTx) decode(input []byte) error {
 }
 
 func (tx *SetCodeTx) sigHash(chainID *big.Int) common.Hash {
-	return prefixedRlpHash(
-		SetCodeTxType,
-		[]any{
-			chainID,
-			tx.Nonce,
-			tx.GasTipCap,
-			tx.GasFeeCap,
-			tx.Gas,
-			tx.To,
-			tx.Value,
-			tx.Data,
-			tx.AccessList,
-			tx.AuthList,
-		})
+	e := newSigEncoder(SetCodeTxType)
+	e.bigInt(chainID)
+	e.WriteUint64(tx.Nonce)
+	e.uint256(tx.GasTipCap)
+	e.uint256(tx.GasFeeCap)
+	e.WriteUint64(tx.Gas)
+	e.WriteBytes(tx.To[:])
+	e.uint256(tx.Value)
+	e.WriteBytes(tx.Data)
+	e.accessList(tx.AccessList)
+	e.authList(tx.AuthList)
+	return e.hash()
 }

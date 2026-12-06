@@ -438,19 +438,17 @@ func (tx *BlobTx) decode(input []byte) error {
 }
 
 func (tx *BlobTx) sigHash(chainID *big.Int) common.Hash {
-	return prefixedRlpHash(
-		BlobTxType,
-		[]any{
-			chainID,
-			tx.Nonce,
-			tx.GasTipCap,
-			tx.GasFeeCap,
-			tx.Gas,
-			tx.To,
-			tx.Value,
-			tx.Data,
-			tx.AccessList,
-			tx.BlobFeeCap,
-			tx.BlobHashes,
-		})
+	e := newSigEncoder(BlobTxType)
+	e.bigInt(chainID)
+	e.WriteUint64(tx.Nonce)
+	e.uint256(tx.GasTipCap)
+	e.uint256(tx.GasFeeCap)
+	e.WriteUint64(tx.Gas)
+	e.WriteBytes(tx.To[:])
+	e.uint256(tx.Value)
+	e.WriteBytes(tx.Data)
+	e.accessList(tx.AccessList)
+	e.uint256(tx.BlobFeeCap)
+	e.hashes(tx.BlobHashes)
+	return e.hash()
 }

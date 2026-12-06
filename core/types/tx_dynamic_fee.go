@@ -127,17 +127,15 @@ func (tx *DynamicFeeTx) decode(input []byte) error {
 }
 
 func (tx *DynamicFeeTx) sigHash(chainID *big.Int) common.Hash {
-	return prefixedRlpHash(
-		DynamicFeeTxType,
-		[]any{
-			chainID,
-			tx.Nonce,
-			tx.GasTipCap,
-			tx.GasFeeCap,
-			tx.Gas,
-			tx.To,
-			tx.Value,
-			tx.Data,
-			tx.AccessList,
-		})
+	e := newSigEncoder(DynamicFeeTxType)
+	e.bigInt(chainID)
+	e.WriteUint64(tx.Nonce)
+	e.bigInt(tx.GasTipCap)
+	e.bigInt(tx.GasFeeCap)
+	e.WriteUint64(tx.Gas)
+	e.address(tx.To)
+	e.bigInt(tx.Value)
+	e.WriteBytes(tx.Data)
+	e.accessList(tx.AccessList)
+	return e.hash()
 }

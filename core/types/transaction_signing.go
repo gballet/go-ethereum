@@ -456,14 +456,14 @@ func (fs FrontierSigner) SignatureValues(tx *Transaction, sig []byte) (r, s, v *
 // Hash returns the hash to be signed by the sender.
 // It does not uniquely identify the transaction.
 func (fs FrontierSigner) Hash(tx *Transaction) common.Hash {
-	return rlpHash([]any{
-		tx.Nonce(),
-		tx.GasPrice(),
-		tx.Gas(),
-		tx.To(),
-		tx.Value(),
-		tx.Data(),
-	})
+	e := newSigEncoder()
+	e.WriteUint64(tx.Nonce())
+	e.bigInt(tx.GasPrice())
+	e.WriteUint64(tx.Gas())
+	e.address(tx.To())
+	e.bigInt(tx.Value())
+	e.WriteBytes(tx.Data())
+	return e.hash()
 }
 
 func decodeSignature(sig []byte) (r, s, v *big.Int, err error) {

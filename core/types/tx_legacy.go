@@ -128,13 +128,15 @@ func (tx *LegacyTx) decode([]byte) error {
 
 // OBS: This is the post-EIP155 hash, the pre-EIP155 does not contain a chainID.
 func (tx *LegacyTx) sigHash(chainID *big.Int) common.Hash {
-	return rlpHash([]any{
-		tx.Nonce,
-		tx.GasPrice,
-		tx.Gas,
-		tx.To,
-		tx.Value,
-		tx.Data,
-		chainID, uint(0), uint(0),
-	})
+	e := newSigEncoder()
+	e.WriteUint64(tx.Nonce)
+	e.bigInt(tx.GasPrice)
+	e.WriteUint64(tx.Gas)
+	e.address(tx.To)
+	e.bigInt(tx.Value)
+	e.WriteBytes(tx.Data)
+	e.bigInt(chainID)
+	e.WriteUint64(0)
+	e.WriteUint64(0)
+	return e.hash()
 }
