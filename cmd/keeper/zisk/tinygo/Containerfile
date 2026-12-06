@@ -1,0 +1,25 @@
+# TinyGo 0.44.0 for the ZisK zkVM (riscv64, no operating system). On top of the release:
+#  1. Go 1.26 instead of the image's Go 1.27, whose hash/maphash TinyGo cannot build.
+#  2. A zisk target: targets/zisk.json, targets/zisk.ld and src/runtime/runtime_zisk.go.
+#  3. The goroutine switch for RISC-V with register slots sized for RV64 (upstream's is
+#     RV32-only).
+#  4. No zeroing of fresh allocations with -gc=leaking: ZisK's RAM starts zeroed (upstream
+#     only skips it off bare metal).
+#  5. A deterministic crypto/rand.Reader (upstream has none on a board without an RNG, and
+#     panics).
+#  6. memcpy/memmove/memcmp/memset on the DMA precompiles of ZisK (src/runtime/zisk_mem.S).
+#  7. The support libraries (compiler-rt, picolibc) rebuilt without compressed instructions
+#     and with the medany code model (rebuild-libs.sh), in /opt/zisk-tinygo-cache: copy it
+#     over ~/.cache/tinygo before building.
+# Build from this directory: podman build --network none -t keeper-zisk-tinygo .
+FROM docker.io/tinygo/tinygo:0.44.0
+COPY --from=docker.io/library/golang:1.26-bookworm /usr/local/go /usr/local/go126
+ENV GOROOT=/usr/local/go126 PATH=/usr/local/go126/bin:$PATH
+USER root
+COPY overlay/ /usr/local/tinygo/
+RUN cd /usr/local/tinygo/src/runtime \
+ && sed -i '1s|.*|//go:build gc.leaking \&\& (baremetal \|\| nintendoswitch) \&\& !zisk|' zero_new_alloc.go \
+ && sed -i '1s|.*|//go:build gc.leaking \&\& ((!baremetal \&\& !nintendoswitch) \|\| zisk)|' zero_new_alloc_noop.go
+COPY rebuild-libs.sh /usr/local/bin/
+RUN rebuild-libs.sh /opt/zisk-tinygo-cache && chmod -R a+rX /opt/zisk-tinygo-cache
+USER tinygo
