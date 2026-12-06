@@ -24,6 +24,13 @@ See `getpayload_example.go` for a complete example with embedded Hoodi block dat
 go build -tags "example" ./cmd/keeper
 ```
 
+### ZisK, as a RISC-V program
+
+The `zisk-riscv64` target is the `zisk` build (see below) as a RISC-V ELF instead of a wasm module:
+same tags, same accelerators, through the riscv64 backend of the same Go bindings. ZisK has no
+operating system, so keeper is built as an OpenBSD program with a replacement libc, see
+[zisk/README.md](zisk/README.md). The payload is the zkVM's input, mapped in memory.
+
 ### Ziren zkVM Implementation
 
 Build for the Ziren zkVM platform, which is a MIPS ISA-based zkvm:
