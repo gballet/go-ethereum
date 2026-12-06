@@ -51,8 +51,12 @@ func fGeneric(h *[8]uint64, m *[16]uint64, c0, c1 uint64, flag uint64, rounds ui
 	v13 ^= c1
 	v14 ^= flag
 
-	for i := uint64(0); i < rounds; i++ {
-		s := &(precomputed[i%10])
+	// The rounds cycle through the ten permutations: p is rounds done mod 10.
+	for p := 0; rounds > 0; rounds-- {
+		s := &(precomputed[p])
+		if p++; p == len(precomputed) {
+			p = 0
+		}
 
 		v0 += m[s[0]]
 		v0 += v4
