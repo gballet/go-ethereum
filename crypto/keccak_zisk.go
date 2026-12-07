@@ -67,6 +67,14 @@ func NewKeccakState() KeccakState {
 	return &ziskKeccakState{buf: make([]byte, 0, 256)}
 }
 
+// HashDataTo hashes data and writes the 32-byte digest to dst. The routine
+// takes the data where it is, so kh is not used: that spares the copy of
+// every input into its buffer.
+func HashDataTo(_ KeccakState, dst, data []byte) {
+	digest := zkvm.Keccak256(data)
+	copy(dst, digest[:])
+}
+
 // Keccak256 calculates and returns the Keccak256 hash of the input data.
 func Keccak256(data ...[]byte) []byte {
 	h := Keccak256Hash(data...)

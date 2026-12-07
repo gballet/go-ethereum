@@ -98,9 +98,7 @@ func (db *hashDB) addNode(blob []byte) {
 }
 
 func (db *hashDB) hash(blob []byte) common.Hash {
-	db.hasher.Reset()
-	db.hasher.Write(blob)
-	db.hasher.Read(db.digest[:])
+	crypto.HashDataTo(db.hasher, db.digest[:], blob)
 	return db.digest
 }
 
