@@ -214,18 +214,14 @@ func (h *hasher) hashData(data []byte) []byte {
 	}
 	n := h.hashes[:32:32]
 	h.hashes = h.hashes[32:]
-	h.sha.Reset()
-	h.sha.Write(data)
-	h.sha.Read(n)
+	crypto.HashDataTo(h.sha, n, data)
 	return n
 }
 
 // hashDataTo hashes the provided data to the given destination buffer. The caller
 // must ensure that the dst buffer is of appropriate size.
 func (h *hasher) hashDataTo(dst, data []byte) {
-	h.sha.Reset()
-	h.sha.Write(data)
-	h.sha.Read(dst)
+	crypto.HashDataTo(h.sha, dst, data)
 }
 
 // proofHash is used to construct trie proofs, returning the rlp-encoded node blobs.

@@ -30,6 +30,13 @@ func NewKeccakState() KeccakState {
 	return keccak.NewLegacyKeccak256().(KeccakState)
 }
 
+// HashDataTo hashes data with kh and writes the 32-byte digest to dst.
+func HashDataTo(kh KeccakState, dst, data []byte) {
+	kh.Reset()
+	kh.Write(data)
+	kh.Read(dst)
+}
+
 var hasherPool = sync.Pool{
 	New: func() any {
 		return keccak.NewLegacyKeccak256().(KeccakState)

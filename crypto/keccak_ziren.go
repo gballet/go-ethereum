@@ -89,6 +89,13 @@ func NewKeccakState() KeccakState {
 	return newZirenKeccakState()
 }
 
+// HashDataTo hashes data with kh and writes the 32-byte digest to dst.
+func HashDataTo(kh KeccakState, dst, data []byte) {
+	kh.Reset()
+	kh.Write(data)
+	kh.Read(dst)
+}
+
 // Keccak256 calculates and returns the Keccak256 hash using the Ziren zkvm_runtime implementation.
 func Keccak256(data ...[]byte) []byte {
 	// For multiple data chunks, concatenate them
