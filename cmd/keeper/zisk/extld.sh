@@ -7,9 +7,9 @@
 # The C compiler and linker are zig's (clang and lld), which cross-compile
 # without a dedicated toolchain. ZIG selects the zig binary (default: zig).
 #
-# ZISK_LIBC selects the libc. "guarded" (the default) is libc.c, which puts a
-# guard page after the backed part of each sparse table of the Go runtime and
-# checks them at exit. "fast" is libc_fast.c, which does not.
+# ZISK_LIBC selects the libc. "fast" (the default) is libc_fast.c. "guarded" is
+# libc.c, which puts a guard page after the backed part of each sparse table
+# of the Go runtime and checks them at exit, for some 100,000 steps.
 set -eu
 
 # Keep the object files in the positional parameters, dropping the flags meant
@@ -39,7 +39,7 @@ fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 zig=${ZIG:-zig}
-case ${ZISK_LIBC:-guarded} in
+case ${ZISK_LIBC:-fast} in
 guarded) libc=libc.c ;;
 fast) libc=libc_fast.c ;;
 *)

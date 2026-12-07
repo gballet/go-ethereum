@@ -11,18 +11,25 @@ This is the `zisk-riscv64` target of `build/ci.go`: the same `zisk,zkvm` build a
 From `cmd/keeper` (Go 1.26 or later, as required by `go.mod`):
 
 ```bash
-GOOS=openbsd GOARCH=riscv64 CGO_ENABLED=0 go build -tags zisk,zkvm \
+printf '{"Replace":{"%s/src/runtime/memmove_riscv64.s":"%s/zisk/memmove_riscv64.s"}}' \
+    "$(go env GOROOT)" "$PWD" > /tmp/keeper-zisk-overlay.json
+GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
     -gcflags=all=-d=compressinstructions=0 -asmflags=all=-d=compressinstructions=0 \
+    -overlay /tmp/keeper-zisk-overlay.json \
     -toolexec "$PWD/zisk/toolexec.sh" -o keeper-zisk.elf .
 ```
 
 The ELF contains no compressed (RVC) instructions: ZisK only decodes them when built with its `compressed` feature, which is off by default. `extld.sh` builds the shim for RV64IMAFD, and the flags above stop the Go compiler and assembler from emitting RVC, which they do by default since Go 1.26.
 
-Add the `example` tag to embed the example Hoodi block instead of reading the input. The release build is `go run build/ci.go keeper`, which produces `build/bin/keeper-zisk-riscv64`. It downloads the zig version pinned in `build/checksums.txt` into `build/cache` and verifies it, so there's nothing to install.
+Three settings are there for the step count only, and the build works without any of them (steps are for the example block, out of 2,223,851):
+
+- `GORISCV64=rva22u64` lets the compiler use the Zba, Zbb and Zbs extensions, which ZisK decodes: 76,700 steps. `rva23u64` does not run.
+- `-overlay` replaces the Go runtime's `memmove` with `memmove_riscv64.s`, which is ZisK's instruction for copying memory: 153,895 steps. The runtime's own copies a word per instruction, and a byte when the source and the destination are not aligned alike. The file follows the runtime's `memmove_riscv64.s` of Go 1.26; a Go version that moves `memmove` elsewhere fails the build with a duplicate symbol.
+- `ZISK_LIBC` selects the libc, at link time. `fast`, the default, is `libc_fast.c`. `guarded` is `libc.c`, which adds the guard pages described below: filling and checking them is 100,265 steps.
+
+Add the `example` tag to embed the example Hoodi block instead of reading the input. The release build is `go run build/ci.go keeper`, which produces `build/bin/keeper-zisk-riscv64` with these settings (`ZISK_LIBC` is taken from the environment). It downloads the zig version pinned in `build/checksums.txt` into `build/cache` and verifies it, so there's nothing to install.
 
 The linker prints `loadinternal: cannot find runtime/cgo`; this is expected.
-
-Set `ZISK_LIBC=fast` to link `libc_fast.c` instead of `libc.c`. It does without the guard pages described below, which saves the time to fill and check them: 100,877 steps on the example block, 3.6% of the run. The default is `ZISK_LIBC=guarded`. The variable is read at link time and works with `go run build/ci.go keeper` too.
 
 ## How it works
 
@@ -31,8 +38,8 @@ Set `ZISK_LIBC=fast` to link `libc_fast.c` instead of `libc.c`. It does without 
 - `zisk.ld`: the ZisK memory layout. Code and read-only data go to ROM at `0x90000000`, the initial stack at `0xa0000000`, data after the ZisK system and output areas, and the heap fills the rest of RAM up to the area of the ZisK library at `0xbffc0000`.
 - `crt0.S`, `libc.c`, `libc_fast.c` and `switch.S` are generated from a Lean model of this libc, in which properties of it are formally proved (the `lean/` paths in their headers). The model is not part of this tree yet; the generated files are checked in, so building keeper does not need Lean.
 - `crt0.S`: sets up the stack as the OpenBSD kernel would (argc, argv, `GOGC=off` in envp, auxv) and enters the Go runtime.
-- `libc.c`: the libc functions referenced by the runtime, `syscall` and `os`:
-  - memory: `mmap` is a bump allocator, and nothing is freed. Go heap arenas are placed 64MB-aligned, and everything else goes around them. The runtime reserves tables of up to 512MB indexed by address over a 48-bit address space. Without an MMU they can't be backed lazily, but no address above `0xc0000000` exists, so only their first few KB are ever touched. Only that part is allocated, followed by a guard page filled with a known pattern, which `exit` checks. `libc_fast.c` is the same libc without that check.
+- `libc_fast.c`: the libc functions referenced by the runtime, `syscall` and `os`:
+  - memory: `mmap` is a bump allocator, and nothing is freed. Go heap arenas are placed 64MB-aligned, and everything else goes around them. The runtime reserves tables of up to 512MB indexed by address over a 48-bit address space. Without an MMU they can't be backed lazily, but no address above `0xc0000000` exists, so only their first few KB are ever touched. Only that part is allocated. `libc.c` is the same libc with a check of that: each such part is followed by a guard page filled with a known pattern, which `exit` verifies.
   - threads: cooperative, on the single hart. The runtime needs a few OS threads even with GOMAXPROCS=1. One is `sysmon`. Another is needed during package initialization, when the main goroutine is locked to the initial thread: when it blocks, the runtime hands its work to a new thread. A thread only gives up the hart when it blocks or yields, and the next one is picked round-robin, so execution is deterministic.
   - time: a virtual clock. It only advances when all threads sleep, jumping to the earliest deadline.
   - I/O: fd 1 and 2 go to the ZisK UART. There is no filesystem.
@@ -49,7 +56,7 @@ The input is the RLP-encoded payload. ZisK maps it in memory (at `0x10000010`, a
 ziskemu -e keeper-zisk.elf --legacy-inputs payload.rlp
 ```
 
-Keeper prints nothing on success. On failure it prints the reason to the UART and exits with a nonzero code, which `ziskemu` reports and exits with. Exit code 3 comes from the libc: the runtime wrote to one of the guard pages, that is beyond the part of a table that is backed by memory. A build with `ZISK_LIBC=fast` never exits with it. Keeper doesn't commit public outputs yet.
+Keeper prints nothing on success. On failure it prints the reason to the UART and exits with a nonzero code, which `ziskemu` reports and exits with. Exit code 3 comes from the libc of a `ZISK_LIBC=guarded` build: the runtime wrote to one of the guard pages, that is beyond the part of a table that is backed by memory. Keeper doesn't commit public outputs yet.
 
 ### Floating point
 
@@ -65,10 +72,10 @@ cargo build --release -p ziskemu --features float
 
 | Input | Result | Steps |
 |---|---|---|
-| valid payload | exit 0 | 2,824,540 |
-| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 2,831,100 |
+| valid payload | exit 0 | 2,223,656 |
+| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 2,229,481 |
 
-`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 2,375,069,397 steps.
+`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 1,725,977,723 steps.
 
 ### Where the steps go
 
