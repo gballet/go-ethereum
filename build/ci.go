@@ -48,6 +48,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -88,7 +89,10 @@ var (
 		Toolexec string   // go build -toolexec program, relative to cmd/keeper
 		Flags    []string // additional go build flags
 		Zig      bool     // whether the build uses zig, passed in $ZIG
-		Env      map[string]string
+		// Files of the Go tree to build with a replacement (go build -overlay):
+		// path relative to GOROOT, to path relative to cmd/keeper.
+		Overlay map[string]string
+		Env     map[string]string
 	}{
 		{
 			Name:   "ziren",
@@ -137,7 +141,11 @@ var (
 			// emits them since 1.26.
 			Flags: []string{"-gcflags=all=-d=compressinstructions=0", "-asmflags=all=-d=compressinstructions=0"},
 			Zig:   true,
-			Env:   map[string]string{"CGO_ENABLED": "0"},
+			// The runtime's memmove on ZisK's instruction for it.
+			Overlay: map[string]string{"src/runtime/memmove_riscv64.s": "zisk/memmove_riscv64.s"},
+			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
+			// which ZisK decodes.
+			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64"},
 		},
 		{
 			Name: "example",
@@ -385,6 +393,11 @@ func doInstallKeeper(cmdline []string) {
 			}
 			gobuild.Env = append(gobuild.Env, "ZIG="+zig)
 		}
+		var overlay string
+		if len(target.Overlay) > 0 {
+			overlay = writeOverlay(tc.Root, gobuild.Dir, target.Overlay)
+			gobuild.Args = append(gobuild.Args, "-overlay", overlay)
+		}
 
 		for key, value := range target.Env {
 			gobuild.Env = append(gobuild.Env, key+"="+value)
@@ -395,7 +408,36 @@ func doInstallKeeper(cmdline []string) {
 		args = append(args, "-o", executablePath(outputName, targetOS))
 		args = append(args, ".")
 		build.MustRun(&exec.Cmd{Path: gobuild.Path, Args: args, Env: gobuild.Env, Dir: gobuild.Dir})
+		if overlay != "" {
+			os.Remove(overlay)
+		}
 	}
+}
+
+// writeOverlay writes a go build -overlay file that replaces files of the Go
+// tree at goroot with files of dir, and returns its path.
+func writeOverlay(goroot, dir string, files map[string]string) string {
+	replace := make(map[string]string)
+	for std, local := range files {
+		abs, err := filepath.Abs(filepath.Join(dir, local))
+		if err != nil {
+			log.Fatal(err)
+		}
+		replace[filepath.Join(goroot, std)] = abs
+	}
+	data, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		log.Fatal(err)
+	}
+	f, err := os.CreateTemp("", "keeper-overlay-*.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		log.Fatal(err)
+	}
+	return f.Name()
 }
 
 // downloadZig downloads and unpacks zig, used as C compiler and linker by some
