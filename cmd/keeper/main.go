@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -145,16 +146,58 @@ func decodeExtWitness(enc []byte) (*stateless.ExtWitness, error) {
 		if items, rest, err = rlp.SplitList(rest); err != nil {
 			return nil, fmt.Errorf("witness field %d: %w", i+1, err)
 		}
-		*field = make([]hexutil.Bytes, 0, countStrings(items))
-		for len(items) > 0 {
-			var item []byte
-			if item, items, err = rlp.SplitString(items); err != nil {
-				return nil, err
-			}
-			*field = append(*field, item)
+		if *field, err = splitStrings(items); err != nil {
+			return nil, err
 		}
 	}
 	return w, nil
+}
+
+// splitStrings returns the RLP strings that items is made of, as slices of
+// it, or an error if it holds anything but strings in their one encoding, as
+// rlp.SplitString checks it.
+//
+// It reads the string headers itself: a witness is a few headers and codes
+// and hundreds or thousands of trie nodes, and rlp.SplitString, three calls
+// deep with as many results each, costs a zkVM some 700 steps a node.
+func splitStrings(items []byte) ([]hexutil.Bytes, error) {
+	out := make([]hexutil.Bytes, 0, countStrings(items))
+	for len(items) > 0 {
+		var start, end uint64 // of the content
+		switch tag := items[0]; {
+		case tag < 0x80:
+			end = 1
+		case tag < 0xb8:
+			start, end = 1, 1+uint64(tag-0x80)
+			if end == 2 && len(items) > 1 && items[1] < 0x80 {
+				return nil, rlp.ErrCanonSize // a single byte is its own encoding
+			}
+		case tag < 0xc0:
+			start = 1 + uint64(tag-0xb7)
+			if start > uint64(len(items)) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			var size uint64
+			for _, d := range items[1:start] {
+				size = size<<8 | uint64(d)
+			}
+			if size < 56 || items[1] == 0 {
+				return nil, rlp.ErrCanonSize
+			}
+			if size > uint64(len(items))-start {
+				return nil, rlp.ErrValueTooLarge
+			}
+			end = start + size
+		default:
+			return nil, rlp.ErrExpectedString
+		}
+		if end > uint64(len(items)) {
+			return nil, rlp.ErrValueTooLarge
+		}
+		out = append(out, items[start:end])
+		items = items[end:]
+	}
+	return out, nil
 }
 
 func init() {
