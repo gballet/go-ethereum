@@ -403,10 +403,14 @@ func ProcessBeaconBlockRoot(beaconRoot common.Hash, evm *vm.EVM, blockAccessList
 	evm.SetTxContext(NewEVMTxContext(msg))
 	evm.StateDB.Prepare(evm.GetRules(), common.Address{}, common.Address{}, nil, nil, nil)
 	evm.StateDB.SetTxContext(common.Hash{}, 0, 0)
-	evm.StateDB.AddAddressToAccessList(params.BeaconRootsAddress)
+	if runsNatively(evm, params.BeaconRootsAddress, beaconRootsCodeHash) {
+		storeBeaconRoot(evm.StateDB, evm.Context.Time, beaconRoot)
+	} else {
+		evm.StateDB.AddAddressToAccessList(params.BeaconRootsAddress)
 
-	// Unchecked system call (EIP-4788), failures are ignored as spec
-	_, _, _ = evm.Call(msg.From, *msg.To, msg.Data, gasBudget, common.U2560)
+		// Unchecked system call (EIP-4788), failures are ignored as spec
+		_, _, _ = evm.Call(msg.From, *msg.To, msg.Data, gasBudget, common.U2560)
+	}
 	accessList := evm.StateDB.Finalise(evm.GetRules())
 	if evm.GetRules().IsAmsterdam {
 		blockAccessList.Merge(accessList)
@@ -435,10 +439,14 @@ func ProcessParentBlockHash(prevHash common.Hash, evm *vm.EVM, blockAccessList *
 	evm.SetTxContext(NewEVMTxContext(msg))
 	evm.StateDB.Prepare(evm.GetRules(), common.Address{}, common.Address{}, nil, nil, nil)
 	evm.StateDB.SetTxContext(common.Hash{}, 0, 0)
-	evm.StateDB.AddAddressToAccessList(params.HistoryStorageAddress)
+	if runsNatively(evm, params.HistoryStorageAddress, historyStorageCodeHash) {
+		storeParentHash(evm.StateDB, evm.Context.BlockNumber, prevHash)
+	} else {
+		evm.StateDB.AddAddressToAccessList(params.HistoryStorageAddress)
 
-	// Unchecked system call (EIP-2935), failures are ignored as spec
-	_, _, _ = evm.Call(msg.From, *msg.To, msg.Data, gasBudget, common.U2560)
+		// Unchecked system call (EIP-2935), failures are ignored as spec
+		_, _, _ = evm.Call(msg.From, *msg.To, msg.Data, gasBudget, common.U2560)
+	}
 	accessList := evm.StateDB.Finalise(evm.GetRules())
 	if evm.GetRules().IsAmsterdam {
 		blockAccessList.Merge(accessList)
@@ -470,7 +478,9 @@ func ProcessBuilderExitQueue(requests *[][]byte, rules params.Rules, evm *vm.EVM
 }
 
 func processRequestsSystemCall(requests *[][]byte, rules params.Rules, evm *vm.EVM, requestType byte, addr common.Address, blockAccessIndex uint32, blockAccessList *bal.ConstructionBlockAccessList) error {
-	if evm.StateDB.GetCodeSize(addr) == 0 {
+	queue, native := requestQueueAt(addr)
+	native = native && runsNatively(evm, addr, queue.codeHash)
+	if !native && evm.StateDB.GetCodeSize(addr) == 0 {
 		return fmt.Errorf("empty system contract: no code at %v", addr)
 	}
 	if tracer := evm.Config.Tracer; tracer != nil {
@@ -491,6 +501,17 @@ func processRequestsSystemCall(requests *[][]byte, rules params.Rules, evm *vm.E
 	evm.SetTxContext(NewEVMTxContext(msg))
 	evm.StateDB.Prepare(evm.GetRules(), common.Address{}, common.Address{}, nil, nil, nil)
 	evm.StateDB.SetTxContext(common.Hash{}, 0, blockAccessIndex)
+	if native {
+		requestsData := queue.dequeue(evm.StateDB, addr, requestType)
+		bal := evm.StateDB.Finalise(evm.GetRules())
+		if rules.IsAmsterdam {
+			blockAccessList.Merge(bal)
+		}
+		if requestsData != nil {
+			*requests = append(*requests, requestsData)
+		}
+		return nil
+	}
 	evm.StateDB.AddAddressToAccessList(addr)
 	ret, _, err := evm.Call(msg.From, *msg.To, msg.Data, gasBudget, common.U2560)
 	bal := evm.StateDB.Finalise(evm.GetRules())
