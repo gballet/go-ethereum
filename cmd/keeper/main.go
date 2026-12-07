@@ -79,25 +79,28 @@ func decodePayload(input []byte) (*Payload, error) {
 func countStrings(items []byte) (n int) {
 	for len(items) > 0 {
 		n++
-		size := 1
+		size := uint64(1)
 		switch b := items[0]; {
 		case b < 0x80:
 		case b < 0xb8:
-			size += int(b - 0x80)
+			size += uint64(b - 0x80)
 		case b < 0xc0:
 			ll := int(b - 0xb7)
 			if len(items) < 1+ll {
 				return n
 			}
-			l := 0
+			var l uint64
 			for _, d := range items[1 : 1+ll] {
-				l = l<<8 | int(d)
+				l = l<<8 | uint64(d)
 			}
-			size = 1 + ll + l // header, length, content
+			if l > uint64(len(items)) {
+				return n // more than there is, and up to 2^64-1
+			}
+			size = 1 + uint64(ll) + l // header, length, content
 		default:
 			return n
 		}
-		if size > len(items) {
+		if size > uint64(len(items)) {
 			return n
 		}
 		items = items[size:]
