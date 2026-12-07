@@ -24,24 +24,62 @@ import (
 	"os"
 )
 
+// maxPayload bounds the buffer a payload's header can ask for.
+const maxPayload = 1 << 30
+
 // getInput reads the RLP-encoded Payload from stdin.
 //
-// The buffer starts large: io.ReadAll starts at 512 bytes and doubles, and on a
-// zkVM every doubling is a copy of the whole payload so far.
+// The payload is one RLP list, so its first bytes give its size and the buffer
+// is allocated once, at that size. A buffer that grows, as io.ReadAll's does,
+// copies the payload so far at every doubling, and one large enough for any
+// payload costs a zkVM more to allocate than a small payload to decode.
 func getInput() []byte {
-	data := make([]byte, 0, 4<<20)
-	for {
-		if len(data) == cap(data) {
-			data = append(data, 0)[:len(data)]
-		}
-		n, err := os.Stdin.Read(data[len(data):cap(data)])
-		data = data[:len(data)+n]
-		if err == io.EOF {
-			return data
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to read input: %v\n", err)
-			os.Exit(14)
-		}
+	var header [9]byte // the tag and up to 8 bytes of length
+	n, err := io.ReadFull(os.Stdin, header[:])
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		readFailed(err)
 	}
+	size, ok := listSize(header[:n])
+	if !ok || size < uint64(n) {
+		// Not a list, or one that ends within these bytes: what follows
+		// it, if anything, is not part of the payload.
+		return header[:n]
+	}
+	if size > maxPayload {
+		readFailed(fmt.Errorf("payload of %d bytes", size))
+	}
+	data := make([]byte, size)
+	copy(data, header[:n])
+	m, err := io.ReadFull(os.Stdin, data[n:])
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		readFailed(err)
+	}
+	return data[:n+m] // short if the input is: the decoder reports it
+}
+
+// listSize returns the encoded size of the RLP list that b starts with, from
+// its header alone.
+func listSize(b []byte) (size uint64, ok bool) {
+	if len(b) == 0 || b[0] < 0xc0 {
+		return 0, false
+	}
+	if b[0] < 0xf8 {
+		return 1 + uint64(b[0]-0xc0), true
+	}
+	lenlen := int(b[0] - 0xf7)
+	if len(b) < 1+lenlen {
+		return 0, false
+	}
+	for _, d := range b[1 : 1+lenlen] {
+		size = size<<8 | uint64(d)
+	}
+	if size > maxPayload {
+		return size, true // more than any payload, and no overflow below
+	}
+	return 1 + uint64(lenlen) + size, true
+}
+
+func readFailed(err error) {
+	fmt.Fprintf(os.Stderr, "failed to read input: %v\n", err)
+	os.Exit(14)
 }
