@@ -47,7 +47,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -89,9 +91,8 @@ var (
 		Toolexec string   // go build -toolexec program, relative to cmd/keeper
 		Flags    []string // additional go build flags
 		Zig      bool     // whether the build uses zig, passed in $ZIG
-		// Files of the Go tree to build with a replacement (go build -overlay):
-		// path relative to GOROOT, to path relative to cmd/keeper.
-		Overlay map[string]string
+		// Files of the Go tree to build with a replacement (go build -overlay).
+		Overlay []overlayFile
 		Env     map[string]string
 	}{
 		{
@@ -141,8 +142,14 @@ var (
 			// emits them since 1.26.
 			Flags: []string{"-gcflags=all=-d=compressinstructions=0", "-asmflags=all=-d=compressinstructions=0"},
 			Zig:   true,
-			// The runtime's memmove on ZisK's instruction for it.
-			Overlay: map[string]string{"src/runtime/memmove_riscv64.s": "zisk/memmove_riscv64.s"},
+			Overlay: []overlayFile{
+				// The runtime's memmove on ZisK's instruction for it.
+				{"src/runtime/memmove_riscv64.s", "zisk/memmove_riscv64.s", "a40d9599366924f1973daf98a434f1ce95e7a7b5a2507fab6d7cb6d7ca19ab70"},
+				// memequal and the hash of byte keys a word at a time, whatever
+				// the alignment.
+				{"src/internal/bytealg/equal_riscv64.s", "_overlay/equal_riscv64.s", "888d820d7354636c77fb1664ac31411c513131d9f525e6fbecf71128f1faeb91"},
+				{"src/internal/runtime/maps/runtime_alg.go", "_overlay/runtime_alg.go", "67587da3e7b8800883b3db62e51e860e9476cb75ca07888a2e3bf752a95c9209"},
+			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
 			// which ZisK decodes.
 			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64"},
@@ -414,16 +421,34 @@ func doInstallKeeper(cmdline []string) {
 	}
 }
 
+// overlayFile is a file of the Go tree that a keeper target builds with a
+// replacement.
+type overlayFile struct {
+	std      string // path of the file, relative to GOROOT
+	file     string // path of its replacement, relative to cmd/keeper
+	original string // SHA-256 of the file the replacement was made from
+}
+
 // writeOverlay writes a go build -overlay file that replaces files of the Go
-// tree at goroot with files of dir, and returns its path.
-func writeOverlay(goroot, dir string, files map[string]string) string {
+// tree at goroot with files of dir, and returns its path. A replacement is the
+// whole file, so it is only good for the file it was made from: when the
+// toolchain has another, the build takes the toolchain's.
+func writeOverlay(goroot, dir string, files []overlayFile) string {
 	replace := make(map[string]string)
-	for std, local := range files {
-		abs, err := filepath.Abs(filepath.Join(dir, local))
+	for _, f := range files {
+		std := filepath.Join(goroot, f.std)
+		if content, err := os.ReadFile(std); err != nil {
+			log.Printf("overlay: %s is not in this toolchain, not replaced", f.std)
+			continue
+		} else if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != f.original {
+			log.Printf("overlay: %s is not the file %s was made from, not replaced", f.std, f.file)
+			continue
+		}
+		abs, err := filepath.Abs(filepath.Join(dir, f.file))
 		if err != nil {
 			log.Fatal(err)
 		}
-		replace[filepath.Join(goroot, std)] = abs
+		replace[std] = abs
 	}
 	data, err := json.Marshal(map[string]any{"Replace": replace})
 	if err != nil {

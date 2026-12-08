@@ -8,11 +8,11 @@ This is the `zisk-riscv64` target of `build/ci.go`: the same `zisk,zkvm` build a
 
 [zig](https://ziglang.org) is required as the C compiler and linker (tested with 0.16.0). It cross-compiles to bare-metal RISC-V without a dedicated toolchain. Set `ZIG` to use a zig binary that isn't on the `PATH`. The scripts only need a POSIX shell.
 
-From `cmd/keeper` (Go 1.26 or later, as required by `go.mod`):
+From `cmd/keeper` (Go 1.27.4, the release `build/checksums.txt` pins):
 
 ```bash
-printf '{"Replace":{"%s/src/runtime/memmove_riscv64.s":"%s/zisk/memmove_riscv64.s"}}' \
-    "$(go env GOROOT)" "$PWD" > /tmp/keeper-zisk-overlay.json
+printf '{"Replace":{"%s/src/runtime/memmove_riscv64.s":"%s/zisk/memmove_riscv64.s","%s/src/internal/bytealg/equal_riscv64.s":"%s/_overlay/equal_riscv64.s","%s/src/internal/runtime/maps/runtime_alg.go":"%s/_overlay/runtime_alg.go"}}' \
+    "$(go env GOROOT)" "$PWD" "$(go env GOROOT)" "$PWD" "$(go env GOROOT)" "$PWD" > /tmp/keeper-zisk-overlay.json
 GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
     -gcflags=all=-d=compressinstructions=0 -asmflags=all=-d=compressinstructions=0 \
     -overlay /tmp/keeper-zisk-overlay.json \
@@ -21,11 +21,13 @@ GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk
 
 The ELF contains no compressed (RVC) instructions: ZisK only decodes them when built with its `compressed` feature, which is off by default. `extld.sh` builds the shim for RV64IMAFD, and the flags above stop the Go compiler and assembler from emitting RVC, which they do by default since Go 1.26.
 
-Three settings are there for the step count only, and the build works without any of them (steps are for the example block, out of 2,223,851):
+Three settings are there for the step count only, and the build works without any of them. What each saves is given for 10 mainnet blocks (3,552,383,426 steps) and for the example block (1,718,180):
 
-- `GORISCV64=rva22u64` lets the compiler use the Zba, Zbb and Zbs extensions, which ZisK decodes: 76,700 steps. `rva23u64` does not run.
-- `-overlay` replaces the Go runtime's `memmove` with `memmove_riscv64.s`, which is ZisK's instruction for copying memory: 153,895 steps. The runtime's own copies a word per instruction, and a byte when the source and the destination are not aligned alike. The file follows the runtime's `memmove_riscv64.s` of Go 1.26; a Go version that moves `memmove` elsewhere fails the build with a duplicate symbol.
-- `ZISK_LIBC` selects the libc, at link time. `fast`, the default, is `libc_fast.c`. `guarded` is `libc.c`, which adds the guard pages described below: filling and checking them is 100,265 steps.
+- `GORISCV64=rva22u64` lets the compiler use the Zba, Zbb and Zbs extensions, which ZisK decodes: 1.6%, 57,856 steps. `rva23u64` does not run.
+- `-overlay` replaces three files of the Go tree, each with a whole file made from the one of Go 1.27.4. With another release, leave out a replacement whose original has changed (`build/ci.go` compares their SHA-256 and does so).
+  - `runtime/memmove_riscv64.s` with `memmove_riscv64.s`, which is ZisK's instruction for copying memory: 8.4%, 149,423 steps. The runtime's own copies a word per instruction, and a byte when the source and the destination are not aligned alike.
+  - `internal/bytealg/equal_riscv64.s` and `internal/runtime/maps/runtime_alg.go` with the files of `../_overlay`: `memequal` and the hash of a byte key read words whatever the alignment, where the runtime's read bytes (an address, which is 20 bytes, is compared a byte at a time). Together 3.7%, 34,542 steps. They are to this target what `../_overlay/gen.go` sets up for the wasm one.
+- `ZISK_LIBC` selects the libc, at link time. `fast`, the default, is `libc_fast.c`. `guarded` is `libc.c`, which adds the guard pages described below: filling and checking them is 100,547 steps of every run.
 
 Add the `example` tag to embed the example Hoodi block instead of reading the input. The release build is `go run build/ci.go keeper`, which produces `build/bin/keeper-zisk-riscv64` with these settings (`ZISK_LIBC` is taken from the environment). It downloads the zig version pinned in `build/checksums.txt` into `build/cache` and verifies it, so there's nothing to install.
 
@@ -68,14 +70,14 @@ cargo build --release -p ziskemu --features float
 
 ### Example run
 
-`ziskemu` 1.4.0-alpha built with `float`, running the release build (`go run build/ci.go keeper` with Go 1.26.6) on the example Hoodi block (`1192c3_block.rlp`, `1192c3_witness.rlp`):
+`ziskemu` 1.4.0-alpha built with `float`, running the build above (Go 1.27.4) on the example Hoodi block (`1192c3_payload.rlp`):
 
 | Input | Result | Steps |
 |---|---|---|
-| valid payload | exit 0 | 2,223,656 |
-| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 2,229,481 |
+| valid payload | exit 0 | 1,718,180 |
+| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 1,724,024 |
 
-`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 1,725,977,723 steps.
+`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 1,766,200,583 steps.
 
 ### Where the steps go
 
