@@ -1569,3 +1569,79 @@ func TestStateObjectLookups(t *testing.T) {
 		t.Fatalf("after Finalise: a exists: %v, b exists: %v", state.Exist(a), state.Exist(b))
 	}
 }
+
+// TestAccessListModel runs random additions to an access list, and their
+// reverts in the order of a journal, against a model that only has maps.
+func TestAccessListModel(t *testing.T) {
+	type undo struct {
+		addr     common.Address
+		slot     common.Hash
+		addrOnly bool
+	}
+	rnd := rand.New(rand.NewSource(1))
+	for range 200 {
+		var (
+			al      = newAccessList(0)
+			model   = make(map[common.Address]map[common.Hash]bool)
+			journal []undo
+			addr    = func() common.Address { return common.Address{byte(rnd.Intn(4))} }
+			slot    = func() common.Hash { return common.Hash{byte(rnd.Intn(4))} }
+		)
+		for step := range 300 {
+			a, s := addr(), slot()
+			switch rnd.Intn(8) {
+			case 0, 1:
+				_, present := model[a]
+				if changed := al.AddAddress(a); changed == present {
+					t.Fatalf("step %d: AddAddress(%x) = %v, address present: %v", step, a, changed, present)
+				}
+				if !present {
+					model[a] = make(map[common.Hash]bool)
+					journal = append(journal, undo{addr: a, addrOnly: true})
+				}
+			case 2, 3, 4:
+				_, present := model[a]
+				addrChange, slotChange := al.AddSlot(a, s)
+				if addrChange == present || slotChange == model[a][s] {
+					t.Fatalf("step %d: AddSlot(%x, %x) = %v, %v; address present: %v, slot present: %v", step, a, s, addrChange, slotChange, present, model[a][s])
+				}
+				if !present {
+					model[a] = make(map[common.Hash]bool)
+					journal = append(journal, undo{addr: a, addrOnly: true})
+				}
+				if !model[a][s] {
+					model[a][s] = true
+					journal = append(journal, undo{addr: a, slot: s})
+				}
+			default:
+				// Revert some of the latest changes, the latest first.
+				for n := rnd.Intn(4); n > 0 && len(journal) > 0; n-- {
+					last := journal[len(journal)-1]
+					journal = journal[:len(journal)-1]
+					if last.addrOnly {
+						al.DeleteAddress(last.addr)
+						delete(model, last.addr)
+					} else {
+						al.DeleteSlot(last.addr, last.slot)
+						delete(model[last.addr], last.slot)
+					}
+				}
+			}
+			// What the list answers, for the address of this step first and
+			// then for all of them.
+			for _, a := range []common.Address{a, {0}, {1}, {2}, {3}, {1}} {
+				_, present := model[a]
+				if got := al.ContainsAddress(a); got != present {
+					t.Fatalf("step %d: ContainsAddress(%x) = %v, expected %v", step, a, got, present)
+				}
+				for i := range 4 {
+					s := common.Hash{byte(i)}
+					addrPresent, slotPresent := al.Contains(a, s)
+					if addrPresent != present || slotPresent != model[a][s] {
+						t.Fatalf("step %d: Contains(%x, %x) = %v, %v; expected %v, %v", step, a, s, addrPresent, slotPresent, present, model[a][s])
+					}
+				}
+			}
+		}
+	}
+}

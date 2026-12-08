@@ -28,18 +28,43 @@ import (
 type accessList struct {
 	addresses map[common.Address]int
 	slots     []map[common.Hash]struct{}
+
+	// The latest address looked up and what addresses has for it, if
+	// lastKnown. The storage accesses of a contract ask for its own address
+	// every time: most lookups repeat the one before.
+	lastAddress common.Address
+	lastIndex   int
+	lastKnown   bool
+}
+
+// index returns what addresses has for address.
+func (al *accessList) index(address common.Address) (int, bool) {
+	if al.lastKnown && al.lastAddress == address {
+		return al.lastIndex, true
+	}
+	idx, ok := al.addresses[address]
+	if ok {
+		al.lastAddress, al.lastIndex, al.lastKnown = address, idx, true
+	}
+	return idx, ok
+}
+
+// setIndex sets what addresses has for address.
+func (al *accessList) setIndex(address common.Address, idx int) {
+	al.addresses[address] = idx
+	al.lastAddress, al.lastIndex, al.lastKnown = address, idx, true
 }
 
 // ContainsAddress returns true if the address is in the access list.
 func (al *accessList) ContainsAddress(address common.Address) bool {
-	_, ok := al.addresses[address]
+	_, ok := al.index(address)
 	return ok
 }
 
 // Contains checks if a slot within an account is present in the access list, returning
 // separate flags for the presence of the account and the slot respectively.
 func (al *accessList) Contains(address common.Address, slot common.Hash) (addressPresent bool, slotPresent bool) {
-	idx, ok := al.addresses[address]
+	idx, ok := al.index(address)
 	if !ok {
 		// no such address (and hence zero slots)
 		return false, false
@@ -74,6 +99,8 @@ func (al *accessList) Copy() *accessList {
 // AddAddress adds an address to the access list, and returns 'true' if the operation
 // caused a change (addr was not previously in the list).
 func (al *accessList) AddAddress(address common.Address) bool {
+	// Not through index and setIndex: what is added here is new but for
+	// the odd case, and a new address is not the latest looked up.
 	if _, present := al.addresses[address]; present {
 		return false
 	}
@@ -87,10 +114,10 @@ func (al *accessList) AddAddress(address common.Address) bool {
 // - slot added
 // For any 'true' value returned, a corresponding journal entry must be made.
 func (al *accessList) AddSlot(address common.Address, slot common.Hash) (addrChange bool, slotChange bool) {
-	idx, addrPresent := al.addresses[address]
+	idx, addrPresent := al.index(address)
 	if !addrPresent || idx == -1 {
 		// Address not present, or addr present but no slots there
-		al.addresses[address] = len(al.slots)
+		al.setIndex(address, len(al.slots))
 		slotmap := map[common.Hash]struct{}{slot: {}}
 		al.slots = append(al.slots, slotmap)
 		return !addrPresent, true
@@ -111,7 +138,7 @@ func (al *accessList) AddSlot(address common.Address, slot common.Hash) (addrCha
 // This method is meant to be used  by the journal, which maintains ordering of
 // operations.
 func (al *accessList) DeleteSlot(address common.Address, slot common.Hash) {
-	idx, addrOk := al.addresses[address]
+	idx, addrOk := al.index(address)
 	// There are two ways this can fail
 	if !addrOk {
 		panic("reverting slot change, address not present in list")
@@ -123,7 +150,7 @@ func (al *accessList) DeleteSlot(address common.Address, slot common.Hash) {
 	// we can delete the item without worrying about screwing up later indices
 	if len(slotmap) == 0 {
 		al.slots = al.slots[:idx]
-		al.addresses[address] = -1
+		al.setIndex(address, -1)
 	}
 }
 
@@ -133,6 +160,7 @@ func (al *accessList) DeleteSlot(address common.Address, slot common.Hash) {
 // operations.
 func (al *accessList) DeleteAddress(address common.Address) {
 	delete(al.addresses, address)
+	al.lastKnown = false
 }
 
 // Equal returns true if the two access lists are identical
