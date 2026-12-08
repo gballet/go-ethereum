@@ -133,7 +133,7 @@ func (evm *EVM) Run(contract *Contract, input []byte, readOnly bool) (ret []byte
 	if evm.forceTableLoop || len(evm.Config.ExtraEips) > 0 || evm.Config.Tracer != nil {
 		return evm.execTraced(scope)
 	}
-	return evm.execUntraced(scope)
+	return evm.execFast(scope)
 }
 
 // execTraced is the old table-walking interpreter loop. It dispatches every
