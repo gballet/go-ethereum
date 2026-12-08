@@ -14,14 +14,16 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-//go:build zkvm && (wasm || (zisk && riscv64))
+//go:build zkvm && (wasm || (zisk && (riscv64 || !tinygo)))
 
 package vm
 
 // abortFlag is set by Cancel and read by the interpreter at every jump. A
 // wasm zkVM guest runs on one thread, where an atomic load is a function call
 // for no benefit: the flag is a plain one. ZisK's RISC-V guest has one hart,
-// and there the load is three instructions, two of them fences.
+// and there the load is three instructions, two of them fences. A guest built
+// for the ZisK instruction set (GOOS=zisk GOARCH=zisk, which is the zisk tag
+// without wasm or riscv64) has one thread too, and its atomic load is a call.
 type abortFlag struct{ set bool }
 
 func (f *abortFlag) Load() bool { return f.set }

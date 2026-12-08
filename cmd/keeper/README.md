@@ -31,6 +31,41 @@ same tags, same accelerators, through the riscv64 backend of the same Go binding
 operating system, so keeper is built as an OpenBSD program with a replacement libc, see
 [zisk/README.md](zisk/README.md). The payload is the zkVM's input, mapped in memory.
 
+### ZisK, in its own instruction set
+
+ZisK executes its own instruction set; RISC-V and wasm are translated to it. A Go toolchain with
+the `zisk` port (`GOOS=zisk GOARCH=zisk`, not part of the Go release) compiles to that instruction
+set directly, with its own runtime: no libc, no linker script, no floating-point library. The port
+sets the `zisk` build tag itself, as any `GOOS` and `GOARCH` is one, so this is the `zisk` build
+again, same accelerators, through the backend of the Go bindings for that target:
+
+```bash
+GOOS=zisk GOARCH=zisk go build -tags zkvm,math_big_pure_go -o keeper.zisk .
+zisk-run -elf keeper-zisk.elf keeper.zisk
+ziskemu -e keeper-zisk.elf -i payload.bin
+```
+
+- `math_big_pure_go` is for `go-bigmodexpfix`, whose `math/big` declares assembly routines for
+  every architecture it is not told otherwise about.
+- The linker writes the program alone. `zisk-run`, from `misc/zisk` of that toolchain, adds ZisK's
+  boot code and library to it, and points the calls of the bindings at the library's routines; it
+  also runs the program itself, without `-elf`.
+- The payload is the zkVM's input, mapped in memory and read in place, as for the RISC-V program:
+  `payload.bin` is the RLP payload after its length as a little-endian `uint64`, padded with zeros
+  to a multiple of 8, which is what `ziskemu -i` takes (`zisk-run -raw-input payload.bin`
+  likewise).
+- The bindings need their backend for this target, which no published version of
+  `github.com/0xPolygonHermez/zisk/ziskasm/lang/go` has yet: build with a `go.work` that replaces
+  the module with a checkout that does.
+- `default.pgo` applies, as to any build of this directory. The `_overlay` files do not: they
+  make up for what the wasm and riscv64 runtimes do a byte at a time, and this runtime compares
+  and copies memory with ZisK's instructions for that and reads the words of a key unaligned.
+- A nil pointer dereference is checked for, and panics. With `GOZISK=nilfault` in the environment
+  of the build it is not, and ends the execution instead, as it does in the RISC-V program: 2%
+  fewer steps on mainnet blocks.
+
+`build/ci.go` has no target for it, as it builds with the Go release it downloads.
+
 ### Ziren zkVM Implementation
 
 Build for the Ziren zkVM platform, which is a MIPS ISA-based zkvm:

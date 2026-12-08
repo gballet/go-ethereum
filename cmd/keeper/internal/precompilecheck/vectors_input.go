@@ -14,14 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with go-ethereum. If not, see <http://www.gnu.org/licenses/>.
 
-//go:build zisk && (riscv64 || tinygo.riscv64)
+//go:build zisk && !wasm
 
 package main
 
 import "github.com/0xPolygonHermez/zisk/ziskasm/lang/go"
 
-// readVectors returns the packed vectors: a RISC-V guest has them as its input,
-// mapped in memory.
+// readVectors returns the packed vectors: a guest that is not a wasm module
+// has them as its input, mapped in memory.
 func readVectors() ([]byte, error) {
 	return zkvm.ReadInput(), nil
 }

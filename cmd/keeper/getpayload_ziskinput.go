@@ -14,10 +14,11 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-// RISC-V under either toolchain: TinyGo builds riscv64 as GOARCH=arm with the
-// tinygo.riscv64 tag.
+// Every ZisK guest that is not a wasm module: RISC-V under either toolchain
+// (TinyGo builds riscv64 as GOARCH=arm with the tinygo.riscv64 tag), and the
+// ZisK instruction set itself (GOOS=zisk GOARCH=zisk, which sets the zisk tag).
 
-//go:build zisk && (riscv64 || tinygo.riscv64) && !example
+//go:build zisk && !wasm && !example
 
 package main
 

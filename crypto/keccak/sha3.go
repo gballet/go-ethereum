@@ -9,8 +9,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"unsafe"
-
-	"golang.org/x/sys/cpu"
 )
 
 // spongeDirection indicates the direction bytes are flowing through the sponge.
@@ -74,7 +72,7 @@ func (d *state) clone() *state {
 // permute applies the KeccakF-1600 permutation.
 func (d *state) permute() {
 	var a *[25]uint64
-	if cpu.IsBigEndian {
+	if isBigEndian {
 		a = new([25]uint64)
 		for i := range a {
 			a[i] = binary.LittleEndian.Uint64(d.a[i*8:])
@@ -86,7 +84,7 @@ func (d *state) permute() {
 	keccakF1600(a)
 	d.n = 0
 
-	if cpu.IsBigEndian {
+	if isBigEndian {
 		for i := range a {
 			binary.LittleEndian.PutUint64(d.a[i*8:], a[i])
 		}
