@@ -19,7 +19,6 @@ package vm
 import (
 	"errors"
 	"math/big"
-	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/state"
@@ -113,7 +112,7 @@ type EVM struct {
 	Config Config
 
 	// abort is used to abort the EVM calling operations
-	abort atomic.Bool
+	abort abortFlag
 
 	// callGasTemp holds the gas available for the current call. This is needed because the
 	// available gas is calculated in gasCall* according to the 63/64 rule and later
