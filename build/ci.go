@@ -165,11 +165,15 @@ var (
 				{"src/math/dim_asm.go", "_overlay/math_dim_asm.go", "15b346a46f5926bb90b54de6c6c3de73c55b4ad462ab69ed168f23ae1c1470f0"},
 				{"src/math/exp_asm.go", "_overlay/math_exp_asm.go", "d875febc7bf7e17cdcfc7ddf2174fb705a6411bfa11706a8f36a7591a56665b5"},
 				{"src/math/exp2_asm.go", "_overlay/math_exp2_asm.go", "9c390b720152b2aef8b91fb7f1eaf0a9d50d2f27abd0e85ee6b1d9a69d7e2607"},
+				// An allocator that never frees: see bump in that file.
+				{"src/runtime/malloc.go", "_overlay/runtime_malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
 			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
 			// which ZisK decodes. ZISK_FLOAT=soft makes the libc's context
-			// switch leave the floating-point registers alone.
-			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64", "ZISK_FLOAT": "soft"},
+			// switch leave the floating-point registers alone. The allocator
+			// of the overlay is mallocgc: the compiler is not to call the
+			// size-specialized ones.
+			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64", "ZISK_FLOAT": "soft", "GOEXPERIMENT": "nosizespecializedmalloc"},
 		},
 		{
 			Name: "example",
