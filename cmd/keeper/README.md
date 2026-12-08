@@ -40,13 +40,17 @@ sets the `zisk` build tag itself, as any `GOOS` and `GOARCH` is one, so this is 
 again, same accelerators, through the backend of the Go bindings for that target:
 
 ```bash
-GOOS=zisk GOARCH=zisk go build -tags zkvm,math_big_pure_go -o keeper.zisk .
+GOZISK=nogc GOEXPERIMENT=nosizespecializedmalloc GOOS=zisk GOARCH=zisk go build -tags zkvm,math_big_pure_go -o keeper.zisk .
 zisk-run -elf keeper-zisk.elf keeper.zisk
 ziskemu -e keeper-zisk.elf -i payload.bin
 ```
 
 - `math_big_pure_go` is for `go-bigmodexpfix`, whose `math/big` declares assembly routines for
   every architecture it is not told otherwise about.
+- `GOZISK=nogc` builds a program without a collector: no write barriers, and the allocator that
+  never frees which the overlay gives the other two guests (`GOEXPERIMENT=nosizespecializedmalloc`
+  goes with it there too). The keeper turns the collector off anyway. Without the two settings the
+  build is the port's default, with a collector that is off until asked for, in 8% more steps.
 - The linker writes the program alone. `zisk-run`, from `misc/zisk` of that toolchain, adds ZisK's
   boot code and library to it, and points the calls of the bindings at the library's routines; it
   also runs the program itself, without `-elf`.
@@ -57,9 +61,9 @@ ziskemu -e keeper-zisk.elf -i payload.bin
 - The bindings need their backend for this target, which no published version of
   `github.com/0xPolygonHermez/zisk/ziskasm/lang/go` has yet: build with a `go.work` that replaces
   the module with a checkout that does.
-- `default.pgo` applies, as to any build of this directory. The `_overlay` files do not: they
-  make up for what the wasm and riscv64 runtimes do a byte at a time, and this runtime compares
-  and copies memory with ZisK's instructions for that and reads the words of a key unaligned.
+- `default.pgo` applies, as to any build of this directory. The `_overlay` files do not: this
+  runtime compares and copies memory with ZisK's instructions for that, reads the words of a key
+  unaligned, has no floating-point instruction to begin with, and has the allocator built in.
 - A nil pointer dereference is checked for, and panics. With `GOZISK=nilfault` in the environment
   of the build it is not, and ends the execution instead, as it does in the RISC-V program: 2%
   fewer steps on mainnet blocks.
@@ -81,14 +85,15 @@ As an example runner, refer to https://gist.github.com/gballet/7b669a99eb3ab2b59
 Build for [ZisK](https://github.com/0xPolygonHermez/zisk)'s wasm machine, with the `zisk` tag for its accelerators and the `zkvm` tag for what suits any zkVM guest:
 
 ```bash
-GOOS=wasip1 GOARCH=wasm go build -tags "zisk,zkvm" -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
+GOEXPERIMENT=nosizespecializedmalloc GOOS=wasip1 GOARCH=wasm go build -tags "zisk,zkvm" \
+    -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
 ```
 
 The guest reads the payload from stdin, as `cmd/fetchpayload` writes it.
 
 The module has no floating-point instruction. ZisK runs one only when built with its float library (`--features float`), which it is not by default, and otherwise refuses a module that holds any, executed or not: built without `softfloat`, this one has 1,364 in 140 functions. `-gcflags=all=-d=softfloat` makes the compiler call the runtime's soft-float routines instead, and the overlay below keeps `math` off the one assembly file it has for wasm (`math_floor_asm.go`).
 
-In a guest every instruction executed is proven, and a function call costs sixty of them or more. Two things in this directory are there for that:
+In a guest every instruction executed is proven, and a function call costs sixty of them or more. Three things in this directory are there for that:
 
 - `default.pgo` is the profile that the go command applies to the build without being asked (`-pgo=off` builds without it). It is not a measurement: it lists the call sites that are worth inlining. It goes stale as the sources move, one call site at a time and without a word. To make it again, profile the execution of blocks of the chain to prove, with the `zkvm` tag of the guest, and reduce the profile to its call sites:
 
@@ -100,6 +105,13 @@ In a guest every instruction executed is proven, and a function call costs sixty
   Inlining makes functions larger. A transpiler that lowers wasm's `br_table` to a chain of comparisons, as ZisK's did before its `feat/wasm-perf-steps` branch, pays for that at every jump of a Go function, and runs more steps with the profile than without.
 
 - `_overlay` replaces two files of the Go runtime in a wasm guest: the comparison of memory, which the stock runtime does a byte at a time, and the hash of byte keys. Maps keyed by addresses and hashes go through both on every access. `_overlay/gen.go` leaves out a file that the toolchain in use has in another version. Without `-overlay` the keeper builds and runs the same, in more steps, and needs a ZisK with the float library (see above).
+
+- `_overlay` also takes out of the runtime what a guest has no use for, having one thread and a collector that is off (see `_overlay/gen.go` for each file):
+  - The allocator. An object is the next bytes of a chunk of fresh memory and is never freed, where the stock allocator spends some 600 instructions an object on the size classes, spans and bitmaps of a collector that never runs. This is the runtime's own `sbrk` debug mode with a shorter path to it, and the rest of the runtime knows it: memory is not collected and finalizers do not run. `GOEXPERIMENT=nosizespecializedmalloc` goes with it, so that the compiler calls the one allocator. It is worth 8% of the steps of a mainnet block.
+  - Atomic operations. wasm has one thread and the runtime does them with plain loads and stores, but out of line: a call from the runtime, and two from `sync/atomic`. They are inlined, and with them the fast paths of `Mutex` and `Pool`: 1%.
+  - `memmove` takes its arguments from the stack: 0.2%.
+
+  The scheduler, the stack switches and the rest of what is specific to wasm in the runtime are 0.1% of the steps of a block. What is left of the runtime is the maps (a tenth of the steps), which are ordinary Go compiled to wasm like the rest: five instructions of the zkVM where the RISC-V build has one.
 
 ## Creating a Custom Platform Implementation
 

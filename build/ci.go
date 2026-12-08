@@ -122,7 +122,21 @@ var (
 			Flags: []string{"-gcflags=all=-d=softfloat"},
 			Overlay: []overlayFile{
 				{"src/math/floor_asm.go", "_overlay/math_floor_asm.go", "8f537d2f130c98357554f7b7aca14c5dfa89614e76c8a10cfdf0bdfba8056afd"},
+				// memequal and the hash of byte keys a word at a time.
+				{"src/internal/bytealg/equal_wasm.s", "_overlay/equal_wasm.s", "8a787f06c90247e22e998f3f84a5f5fd1ce4ce45f592abffa4481474d7a807c2"},
+				{"src/internal/runtime/maps/runtime_hash32.go", "_overlay/runtime_hash32.go", "a3fa2f06f19c5307cd110f507bc19aa8eb7674c7aee8cdb55bf0824c9bee0650"},
+				// An allocator that never frees, atomic operations that are
+				// inlined, and memmove without locals: see _overlay/gen.go.
+				{"src/runtime/malloc.go", "_overlay/runtime_malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
+				{"src/internal/runtime/atomic/atomic_wasm.go", "_overlay/atomic_wasm.go", "6a8b09d287d9e093c71f1ff8379d9d408b3f2fa190468d219b1e509a73d924f4"},
+				{"src/sync/atomic/doc.go", "_overlay/sync_atomic_doc.go", "e558512a6b1e65679c5fb7576927785391bbf3ff23685f9c35ab60fa609eda6c"},
+				{"src/sync/atomic/doc_64.go", "_overlay/sync_atomic_doc_64.go", "0434f660a650bc6a1eaf9b8c48205ed0ce8c18b53001e949dde7662d04bde9ea"},
+				{"src/sync/atomic/asm.s", "_overlay/sync_atomic_asm.s", "0d82e9b2a1e68008568b03a6eda89769a33d141beac22d20124e89e951d452d4"},
+				{"src/runtime/memmove_wasm.s", "_overlay/memmove_wasm.s", "1f5cc91a77bc47b2d7bafab90df1ab24e950d1315e1e14243f2d23ab1a726bac"},
 			},
+			// The allocator of the overlay is mallocgc: the compiler is not
+			// to call the size-specialized ones.
+			Env: map[string]string{"GOEXPERIMENT": "nosizespecializedmalloc"},
 		},
 		{
 			Name:   "wasm-js",
@@ -173,11 +187,15 @@ var (
 				{"src/math/dim_asm.go", "_overlay/math_dim_asm.go", "15b346a46f5926bb90b54de6c6c3de73c55b4ad462ab69ed168f23ae1c1470f0"},
 				{"src/math/exp_asm.go", "_overlay/math_exp_asm.go", "d875febc7bf7e17cdcfc7ddf2174fb705a6411bfa11706a8f36a7591a56665b5"},
 				{"src/math/exp2_asm.go", "_overlay/math_exp2_asm.go", "9c390b720152b2aef8b91fb7f1eaf0a9d50d2f27abd0e85ee6b1d9a69d7e2607"},
+				// An allocator that never frees: see _overlay/gen.go.
+				{"src/runtime/malloc.go", "_overlay/runtime_malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
 			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
 			// which ZisK decodes. ZISK_FLOAT=soft makes the libc's context
-			// switch leave the floating-point registers alone.
-			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64", "ZISK_FLOAT": "soft"},
+			// switch leave the floating-point registers alone. The allocator
+			// of the overlay is mallocgc: the compiler is not to call the
+			// size-specialized ones.
+			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64", "ZISK_FLOAT": "soft", "GOEXPERIMENT": "nosizespecializedmalloc"},
 		},
 		{
 			Name: "example",

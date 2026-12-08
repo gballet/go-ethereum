@@ -18,7 +18,8 @@
 // tree that this directory replaces in a zkVM guest built for wasm, and prints
 // its name:
 //
-//	GOOS=wasip1 GOARCH=wasm go build -tags zisk,zkvm -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
+//	GOEXPERIMENT=nosizespecializedmalloc GOOS=wasip1 GOARCH=wasm go build -tags zisk,zkvm \
+//	    -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
 //
 // Every instruction a guest executes is proven, and these two are executed
 // by every access to a map whose key is an address or a hash:
@@ -28,6 +29,22 @@
 //   - runtime_hash32.go: the hash of byte keys, for wasm, takes 16 bytes per
 //     round and has no loop for keys of 20 and 32 bytes. The hashes of 4- and
 //     8-byte keys follow, since the runtime expects them to agree with it.
+//
+// The runtime is written for many threads and a collector, and a guest has
+// neither:
+//
+//   - runtime_malloc.go: an object is the next bytes of a chunk, and is never
+//     freed. The collector is off in the keeper, and the stock allocator
+//     spends 600 instructions an object on size classes, spans and bitmaps
+//     that only serve it. GOEXPERIMENT=nosizespecializedmalloc goes with it:
+//     without it the compiler calls allocators that reach this one the long
+//     way, which still works. Finalizers never run, as they never do with
+//     the collector off.
+//   - atomic_wasm.go, sync_atomic_doc.go, sync_atomic_doc_64.go and
+//     sync_atomic_asm.s: an atomic operation, which wasm does with a plain
+//     one, is inlined instead of being one function call from the runtime
+//     and two from sync/atomic. With it go the fast paths of Mutex and Pool.
+//   - memmove_wasm.s: memmove takes its arguments from the stack.
 //
 // One is there for what the module holds, not for what it executes: a ZisK
 // built without its float library refuses a module with a floating-point
@@ -72,6 +89,12 @@ var replacements = []struct{ file, replaces, original string }{
 	{"equal_wasm.s", "internal/bytealg/equal_wasm.s", "8a787f06c90247e22e998f3f84a5f5fd1ce4ce45f592abffa4481474d7a807c2"},
 	{"runtime_hash32.go", "internal/runtime/maps/runtime_hash32.go", "a3fa2f06f19c5307cd110f507bc19aa8eb7674c7aee8cdb55bf0824c9bee0650"},
 	{"math_floor_asm.go", "math/floor_asm.go", "8f537d2f130c98357554f7b7aca14c5dfa89614e76c8a10cfdf0bdfba8056afd"},
+	{"runtime_malloc.go", "runtime/malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
+	{"atomic_wasm.go", "internal/runtime/atomic/atomic_wasm.go", "6a8b09d287d9e093c71f1ff8379d9d408b3f2fa190468d219b1e509a73d924f4"},
+	{"sync_atomic_doc.go", "sync/atomic/doc.go", "e558512a6b1e65679c5fb7576927785391bbf3ff23685f9c35ab60fa609eda6c"},
+	{"sync_atomic_doc_64.go", "sync/atomic/doc_64.go", "0434f660a650bc6a1eaf9b8c48205ed0ce8c18b53001e949dde7662d04bde9ea"},
+	{"sync_atomic_asm.s", "sync/atomic/asm.s", "0d82e9b2a1e68008568b03a6eda89769a33d141beac22d20124e89e951d452d4"},
+	{"memmove_wasm.s", "runtime/memmove_wasm.s", "1f5cc91a77bc47b2d7bafab90df1ab24e950d1315e1e14243f2d23ab1a726bac"},
 }
 
 func main() {

@@ -13,7 +13,7 @@ From `cmd/keeper` (Go 1.27.4, the release `build/checksums.txt` pins):
 ```bash
 {
     printf '{"Replace":{'
-    for r in runtime/memmove_riscv64.s=zisk/memmove_riscv64.s \
+    for r in runtime/memmove_riscv64.s=zisk/memmove_riscv64.s runtime/malloc.go=_overlay/runtime_malloc.go \
         internal/bytealg/equal_riscv64.s=_overlay/equal_riscv64.s \
         internal/runtime/maps/runtime_alg.go=_overlay/runtime_alg.go \
         internal/abi/abi_riscv64.go=_overlay/abi_riscv64.go \
@@ -28,7 +28,8 @@ From `cmd/keeper` (Go 1.27.4, the release `build/checksums.txt` pins):
     done
     printf '}}'
 } > /tmp/keeper-zisk-overlay.json
-ZISK_FLOAT=soft GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
+ZISK_FLOAT=soft GOEXPERIMENT=nosizespecializedmalloc \
+GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
     -gcflags=all=-d=compressinstructions=0,softfloat -asmflags=all=-d=compressinstructions=0 \
     -overlay /tmp/keeper-zisk-overlay.json \
     -toolexec "$PWD/zisk/toolexec.sh" -o keeper-zisk.elf .
@@ -42,6 +43,7 @@ Three settings are there for the step count only, and the build works without an
 - `-overlay` replaces three files of the Go tree, each with a whole file made from the one of Go 1.27.4. With another release, leave out a replacement whose original has changed (`build/ci.go` compares their SHA-256 and does so).
   - `runtime/memmove_riscv64.s` with `memmove_riscv64.s`, which is ZisK's instruction for copying memory: 8.4%, 149,423 steps. The runtime's own copies a word per instruction, and a byte when the source and the destination are not aligned alike.
   - `internal/bytealg/equal_riscv64.s` and `internal/runtime/maps/runtime_alg.go` with the files of `../_overlay`: `memequal` and the hash of a byte key read words whatever the alignment, where the runtime's read bytes (an address, which is 20 bytes, is compared a byte at a time). Together 3.7%, 34,542 steps. They are to this target what `../_overlay/gen.go` sets up for the wasm one.
+- `runtime/malloc.go` with `../_overlay/runtime_malloc.go`, and `GOEXPERIMENT=nosizespecializedmalloc` with it: an allocator that never frees, for a program whose collector is off. See [the keeper's README](../README.md) and `../_overlay/gen.go`.
 - `ZISK_LIBC` selects the libc, at link time. `fast`, the default, is `libc_fast.c`. `guarded` is `libc.c`, which adds the guard pages described below: filling and checking them is 100,547 steps of every run.
 
 Add the `example` tag to embed the example Hoodi block instead of reading the input. The release build is `go run build/ci.go keeper`, which produces `build/bin/keeper-zisk-riscv64` with these settings (`ZISK_LIBC` is taken from the environment). It downloads the zig version pinned in `build/checksums.txt` into `build/cache` and verifies it, so there's nothing to install.
