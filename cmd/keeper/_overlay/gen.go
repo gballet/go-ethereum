@@ -14,11 +14,11 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-// This program writes the file that -overlay takes, for the two files of the Go
-// runtime that this directory replaces in a zkVM guest built for wasm, and
-// prints its name:
+// This program writes the file that -overlay takes, for the files of the Go
+// tree that this directory replaces in a zkVM guest built for wasm, and prints
+// its name:
 //
-//	GOOS=wasip1 GOARCH=wasm go build -tags zisk,zkvm -overlay "$(go run ./_overlay/gen.go)" .
+//	GOOS=wasip1 GOARCH=wasm go build -tags zisk,zkvm -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
 //
 // Every instruction a guest executes is proven, and these two are executed
 // by every access to a map whose key is an address or a hash:
@@ -28,6 +28,13 @@
 //   - runtime_hash32.go: the hash of byte keys, for wasm, takes 16 bytes per
 //     round and has no loop for keys of 20 and 32 bytes. The hashes of 4- and
 //     8-byte keys follow, since the runtime expects them to agree with it.
+//
+// One is there for what the module holds, not for what it executes: a ZisK
+// built without its float library refuses a module with a floating-point
+// instruction, and with -gcflags=all=-d=softfloat the compiler emits none.
+//
+//   - math_floor_asm.go: math does not use its assembly for Floor, Ceil and
+//     Trunc, the floating-point instructions of the Go tree that are left.
 //
 // The standard library's own tests are the check of a replacement, with a
 // toolchain that has them, a WASI runtime, and GOROOT/lib/wasm in PATH:
@@ -64,6 +71,7 @@ import (
 var replacements = []struct{ file, replaces, original string }{
 	{"equal_wasm.s", "internal/bytealg/equal_wasm.s", "8a787f06c90247e22e998f3f84a5f5fd1ce4ce45f592abffa4481474d7a807c2"},
 	{"runtime_hash32.go", "internal/runtime/maps/runtime_hash32.go", "a3fa2f06f19c5307cd110f507bc19aa8eb7674c7aee8cdb55bf0824c9bee0650"},
+	{"math_floor_asm.go", "math/floor_asm.go", "8f537d2f130c98357554f7b7aca14c5dfa89614e76c8a10cfdf0bdfba8056afd"},
 }
 
 func main() {

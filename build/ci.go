@@ -115,6 +115,14 @@ var (
 			GOOS:   "wasip1",
 			GOARCH: "wasm",
 			Tags:   "zisk,zkvm",
+			// No floating-point instruction: ZisK only takes a module that
+			// has one when built with its float library, which it is not by
+			// default. The compiler calls the runtime's soft-float routines
+			// instead, and math does not use its assembly.
+			Flags: []string{"-gcflags=all=-d=softfloat"},
+			Overlay: []overlayFile{
+				{"src/math/floor_asm.go", "_overlay/math_floor_asm.go", "8f537d2f130c98357554f7b7aca14c5dfa89614e76c8a10cfdf0bdfba8056afd"},
+			},
 		},
 		{
 			Name:   "wasm-js",
@@ -139,8 +147,11 @@ var (
 			Tags:     "zisk,zkvm",
 			Toolexec: "zisk/toolexec.sh",
 			// ZisK does not decode compressed instructions by default, and Go
-			// emits them since 1.26.
-			Flags: []string{"-gcflags=all=-d=compressinstructions=0", "-asmflags=all=-d=compressinstructions=0"},
+			// emits them since 1.26. Nor does it decode floating-point ones
+			// without its float library: the compiler calls the runtime's
+			// soft-float routines instead (softfloat), and the assembly of the
+			// Go tree that has such instructions is replaced below.
+			Flags: []string{"-gcflags=all=-d=compressinstructions=0,softfloat", "-asmflags=all=-d=compressinstructions=0"},
 			Zig:   true,
 			Overlay: []overlayFile{
 				// The runtime's memmove on ZisK's instruction for it.
@@ -149,10 +160,24 @@ var (
 				// the alignment.
 				{"src/internal/bytealg/equal_riscv64.s", "_overlay/equal_riscv64.s", "888d820d7354636c77fb1664ac31411c513131d9f525e6fbecf71128f1faeb91"},
 				{"src/internal/runtime/maps/runtime_alg.go", "_overlay/runtime_alg.go", "67587da3e7b8800883b3db62e51e860e9476cb75ca07888a2e3bf752a95c9209"},
+				// Soft float. No argument is passed in a floating-point
+				// register, which reflect and the runtime must know as the
+				// compiler does; the runtime's assembly does not save those
+				// registers; math does not use its assembly.
+				{"src/internal/abi/abi_riscv64.go", "_overlay/abi_riscv64.go", "a78754f8bc530de03d91d47ab8b452a2b7a16cf5c0333fb4f170adcd3254caaa"},
+				{"src/runtime/asm_riscv64.s", "_overlay/runtime_asm_riscv64.s", "7316afb635132afd99f898e5efbffd9ebb1a6f1547b6566b528eefa05eb329c8"},
+				{"src/runtime/preempt_riscv64.s", "_overlay/runtime_preempt_riscv64.s", "b686ea77290e2504a71ab9775d43a87ff3d5c5a8481b520b448bf5f9829680df"},
+				{"src/runtime/sys_openbsd_riscv64.s", "_overlay/runtime_sys_openbsd_riscv64.s", "f6268c2f583e74e4068968432fa17f04363770edff72598d367749a79b4a2f0b"},
+				{"src/reflect/float32reg_riscv64.s", "_overlay/reflect_float32reg_riscv64.s", "938f2f00c78375993ece641b9ac1992838bb1b3e1b3ef1a9cdf24f5d993031a3"},
+				{"src/math/floor_asm.go", "_overlay/math_floor_asm.go", "8f537d2f130c98357554f7b7aca14c5dfa89614e76c8a10cfdf0bdfba8056afd"},
+				{"src/math/dim_asm.go", "_overlay/math_dim_asm.go", "15b346a46f5926bb90b54de6c6c3de73c55b4ad462ab69ed168f23ae1c1470f0"},
+				{"src/math/exp_asm.go", "_overlay/math_exp_asm.go", "d875febc7bf7e17cdcfc7ddf2174fb705a6411bfa11706a8f36a7591a56665b5"},
+				{"src/math/exp2_asm.go", "_overlay/math_exp2_asm.go", "9c390b720152b2aef8b91fb7f1eaf0a9d50d2f27abd0e85ee6b1d9a69d7e2607"},
 			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
-			// which ZisK decodes.
-			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64"},
+			// which ZisK decodes. ZISK_FLOAT=soft makes the libc's context
+			// switch leave the floating-point registers alone.
+			Env: map[string]string{"CGO_ENABLED": "0", "GORISCV64": "rva22u64", "ZISK_FLOAT": "soft"},
 		},
 		{
 			Name: "example",

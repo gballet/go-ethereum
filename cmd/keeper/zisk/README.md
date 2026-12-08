@@ -11,15 +11,30 @@ This is the `zisk-riscv64` target of `build/ci.go`: the same `zisk,zkvm` build a
 From `cmd/keeper` (Go 1.27.4, the release `build/checksums.txt` pins):
 
 ```bash
-printf '{"Replace":{"%s/src/runtime/memmove_riscv64.s":"%s/zisk/memmove_riscv64.s","%s/src/internal/bytealg/equal_riscv64.s":"%s/_overlay/equal_riscv64.s","%s/src/internal/runtime/maps/runtime_alg.go":"%s/_overlay/runtime_alg.go"}}' \
-    "$(go env GOROOT)" "$PWD" "$(go env GOROOT)" "$PWD" "$(go env GOROOT)" "$PWD" > /tmp/keeper-zisk-overlay.json
-GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
-    -gcflags=all=-d=compressinstructions=0 -asmflags=all=-d=compressinstructions=0 \
+{
+    printf '{"Replace":{'
+    for r in runtime/memmove_riscv64.s=zisk/memmove_riscv64.s \
+        internal/bytealg/equal_riscv64.s=_overlay/equal_riscv64.s \
+        internal/runtime/maps/runtime_alg.go=_overlay/runtime_alg.go \
+        internal/abi/abi_riscv64.go=_overlay/abi_riscv64.go \
+        runtime/asm_riscv64.s=_overlay/runtime_asm_riscv64.s \
+        runtime/preempt_riscv64.s=_overlay/runtime_preempt_riscv64.s \
+        runtime/sys_openbsd_riscv64.s=_overlay/runtime_sys_openbsd_riscv64.s \
+        reflect/float32reg_riscv64.s=_overlay/reflect_float32reg_riscv64.s \
+        math/floor_asm.go=_overlay/math_floor_asm.go math/dim_asm.go=_overlay/math_dim_asm.go \
+        math/exp_asm.go=_overlay/math_exp_asm.go math/exp2_asm.go=_overlay/math_exp2_asm.go; do
+        printf '%s"%s/src/%s":"%s/%s"' "$sep" "$(go env GOROOT)" "${r%%=*}" "$PWD" "${r#*=}"
+        sep=,
+    done
+    printf '}}'
+} > /tmp/keeper-zisk-overlay.json
+ZISK_FLOAT=soft GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
+    -gcflags=all=-d=compressinstructions=0,softfloat -asmflags=all=-d=compressinstructions=0 \
     -overlay /tmp/keeper-zisk-overlay.json \
     -toolexec "$PWD/zisk/toolexec.sh" -o keeper-zisk.elf .
 ```
 
-The ELF contains no compressed (RVC) instructions: ZisK only decodes them when built with its `compressed` feature, which is off by default. `extld.sh` builds the shim for RV64IMAFD, and the flags above stop the Go compiler and assembler from emitting RVC, which they do by default since Go 1.26.
+The ELF contains no compressed (RVC) instructions: ZisK only decodes them when built with its `compressed` feature, which is off by default. `extld.sh` builds the shim for RV64IMAFD, and the flags above stop the Go compiler and assembler from emitting RVC, which they do by default since Go 1.26. Nor does it contain a floating-point instruction, see [Floating point](#floating-point).
 
 Three settings are there for the step count only, and the build works without any of them. What each saves is given for 10 mainnet blocks (3,552,383,426 steps) and for the example block (1,718,180):
 
@@ -62,11 +77,25 @@ Keeper prints nothing on success. On failure it prints the reason to the UART an
 
 ### Floating point
 
-The Go compiler emits RISC-V F and D instructions, in the runtime as well as in regular code, and `-gcflags=all=-d=softfloat` does not work on riscv64. ZisK executes them through its float library, but only when built with the `float` feature, which is off by default:
+ZisK executes the RISC-V F and D instructions through its float library, but only when built with the `float` feature, which is off by default; without it, an ELF that holds a single one, executed or not, is refused. The Go compiler emits them, in the runtime as well as in regular code: a hard-float build of the keeper has 1,159 of them in 224 functions, and runs 3,296 on a mainnet block, all but 92 of them one comparison in `runtime.deductSweepCredit`.
+
+The build above has none, and runs on a ZisK built either way:
+
+- `-gcflags=all=-d=softfloat` makes the compiler call the runtime's soft-float routines, and pass floating-point values as it does integers.
+- That leaves the assembly of the Go tree, which `-overlay` replaces, each file with a whole file made from the one of Go 1.27.4:
+  - `internal/abi/abi_riscv64.go`: no argument is passed in a floating-point register. `reflect` and the runtime lay out the registers of a call from it, and must agree with the compiler.
+  - `runtime/asm_riscv64.s`, `runtime/preempt_riscv64.s`, `runtime/sys_openbsd_riscv64.s`: the same files without the instructions that save and restore the floating-point registers (`spillArgs`, `unspillArgs`, `asyncPreempt`, `mstart_stub`, `sigtramp`).
+  - `reflect/float32reg_riscv64.s`: the two conversions, on integers.
+  - `math/floor_asm.go`, `dim_asm.go`, `exp_asm.go`, `exp2_asm.go`: `math` does not use its assembly.
+- `ZISK_FLOAT=soft` makes `extld.sh` drop the `fsd` and `fld` of `switch.S`, which save the callee-saved floating-point registers across a thread switch. The file is generated from the Lean model, which saves them: the instructions are removed from a copy at build time, and that copy is not what the model proves. The C of the libc has no floating-point instruction, though it is compiled for RV64IMAFD, the ABI of the Go object.
+
+These go together: `softfloat` without the replacement of `abi_riscv64.go` passes floating-point arguments one way and has `reflect` pass them another. The soft-float build is also the smaller one in steps, as a floating-point instruction is a trap into the float library. Without `softfloat`, without the nine replacements and with `ZISK_FLOAT` unset, the build is the hard-float one, for a ZisK built with `float`:
 
 ```bash
 cargo build --release -p ziskemu --features float
 ```
+
+go-ethereum's own code has floating-point arithmetic in what the keeper links of `metrics`, `triedb/pathdb`, `triedb`, `core/rawdb`, `common` (`StorageSize.String`) and `core/types`, 24 functions in all. A block runs 8 such instructions of it, at start-up: 6 in `metrics.newMeter` and 2 in the initialization of `core/types`.
 
 ### Example run
 

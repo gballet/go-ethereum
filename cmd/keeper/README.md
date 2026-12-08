@@ -81,10 +81,12 @@ As an example runner, refer to https://gist.github.com/gballet/7b669a99eb3ab2b59
 Build for [ZisK](https://github.com/0xPolygonHermez/zisk)'s wasm machine, with the `zisk` tag for its accelerators and the `zkvm` tag for what suits any zkVM guest:
 
 ```bash
-GOOS=wasip1 GOARCH=wasm go build -tags "zisk,zkvm" -overlay "$(go run ./_overlay/gen.go)" .
+GOOS=wasip1 GOARCH=wasm go build -tags "zisk,zkvm" -gcflags=all=-d=softfloat -overlay "$(go run ./_overlay/gen.go)" .
 ```
 
 The guest reads the payload from stdin, as `cmd/fetchpayload` writes it.
+
+The module has no floating-point instruction. ZisK runs one only when built with its float library (`--features float`), which it is not by default, and otherwise refuses a module that holds any, executed or not: built without `softfloat`, this one has 1,364 in 140 functions. `-gcflags=all=-d=softfloat` makes the compiler call the runtime's soft-float routines instead, and the overlay below keeps `math` off the one assembly file it has for wasm (`math_floor_asm.go`).
 
 In a guest every instruction executed is proven, and a function call costs sixty of them or more. Two things in this directory are there for that:
 
@@ -97,7 +99,7 @@ In a guest every instruction executed is proven, and a function call costs sixty
 
   Inlining makes functions larger. A transpiler that lowers wasm's `br_table` to a chain of comparisons, as ZisK's did before its `feat/wasm-perf-steps` branch, pays for that at every jump of a Go function, and runs more steps with the profile than without.
 
-- `_overlay` replaces two files of the Go runtime in a wasm guest: the comparison of memory, which the stock runtime does a byte at a time, and the hash of byte keys. Maps keyed by addresses and hashes go through both on every access. `_overlay/gen.go` leaves out a file that the toolchain in use has in another version. Without `-overlay` the keeper builds and runs the same, in more steps.
+- `_overlay` replaces two files of the Go runtime in a wasm guest: the comparison of memory, which the stock runtime does a byte at a time, and the hash of byte keys. Maps keyed by addresses and hashes go through both on every access. `_overlay/gen.go` leaves out a file that the toolchain in use has in another version. Without `-overlay` the keeper builds and runs the same, in more steps, and needs a ZisK with the float library (see above).
 
 ## Creating a Custom Platform Implementation
 

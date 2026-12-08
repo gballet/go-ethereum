@@ -10,6 +10,11 @@
 # ZISK_LIBC selects the libc. "fast" (the default) is libc_fast.c. "guarded" is
 # libc.c, which puts a guard page after the backed part of each sparse table
 # of the Go runtime and checks them at exit, for some 100,000 steps.
+#
+# ZISK_FLOAT=soft is for a program built with -gcflags=all=-d=softfloat, which
+# has no floating-point instruction and runs on a ZisK without its float
+# library: the context switch then leaves the floating-point registers alone,
+# which nothing writes. "hard" (the default) is switch.S as it is.
 set -eu
 
 # Keep the object files in the positional parameters, dropping the flags meant
@@ -49,6 +54,14 @@ fast) libc=libc_fast.c ;;
 esac
 objdir=$(mktemp -d)
 trap 'rm -rf "$objdir"' EXIT
+case ${ZISK_FLOAT:-hard} in
+hard) cp "$here/switch.S" "$objdir/switch.S" ;;
+soft) sed '/^[[:space:]]*f[ls]d[[:space:]]/d' "$here/switch.S" >"$objdir/switch.S" ;;
+*)
+	echo "extld.sh: ZISK_FLOAT must be hard or soft, not $ZISK_FLOAT" >&2
+	exit 1
+	;;
+esac
 
 # Keep zig's caches out of $HOME, which may not be writable (e.g. in package
 # build sandboxes).
@@ -59,8 +72,9 @@ cflags="-target riscv64-freestanding-none -mcpu=generic_rv64+m+a+f+d -mabi=lp64d
 	-mcmodel=medany -O2 -Wall -Werror -ffreestanding -fno-builtin
 	-fno-stack-protector -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables
 	-nostdlib"
-for src in crt0.S switch.S "$libc"; do
-	"$zig" cc $cflags -c "$here/$src" -o "$objdir/${src%.*}.o"
+for src in "$here/crt0.S" "$objdir/switch.S" "$here/$libc"; do
+	obj=${src##*/}
+	"$zig" cc $cflags -c "$src" -o "$objdir/${obj%.*}.o"
 done
 
 # --discard-locals drops the .L0 labels cmd/link puts on every auipc for its

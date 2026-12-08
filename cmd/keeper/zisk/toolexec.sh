@@ -22,7 +22,7 @@ for arg; do
 		shim=$({
 			cat "$here/crt0.S" "$here/switch.S" "$here/libc.c" "$here/libc_fast.c" \
 				"$here/zisk.ld" "$here/extld.sh"
-			echo "${ZISK_LIBC:-fast}"
+			echo "${ZISK_LIBC:-fast}" "${ZISK_FLOAT:-hard}"
 		} | cksum)
 		echo "$("$tool" "$@") zisk-shim=${shim%% *}"
 		exit
