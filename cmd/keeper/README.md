@@ -34,6 +34,27 @@ GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -tags "ziren" ./cmd/keeper
 
 As an example runner, refer to https://gist.github.com/gballet/7b669a99eb3ab2b593324e3a76abd23d
 
+### ZisK zkVM Implementation
+
+Build for [ZisK](https://github.com/0xPolygonHermez/zisk)'s wasm machine, with the `zisk` tag for its accelerators and the `zkvm` tag for what suits any zkVM guest:
+
+```bash
+GOOS=wasip1 GOARCH=wasm go build -tags "zisk,zkvm" .
+```
+
+The guest reads the payload from stdin, as `cmd/fetchpayload` writes it.
+
+In a guest every instruction executed is proven, and a function call costs sixty of them or more. One thing in this directory is there for that:
+
+- `default.pgo` is the profile that the go command applies to the build without being asked (`-pgo=off` builds without it). It is not a measurement: it lists the call sites that are worth inlining. It goes stale as the sources move, one call site at a time and without a word. To make it again, profile the execution of blocks of the chain to prove, with the `zkvm` tag of the guest, and reduce the profile to its call sites:
+
+  ```bash
+  KEEPER_PAYLOADS=/path/to/payloads go test -tags "example,zkvm" -run '^$' -bench Payloads -benchtime 60x -cpuprofile cpu.pprof .
+  (cd ../.. && go run build/keeper-pgo.go -o cmd/keeper/default.pgo -min 2 -all cmd/geth/default.pgo cmd/keeper/cpu.pprof)
+  ```
+
+  Inlining makes functions larger. A transpiler that lowers wasm's `br_table` to a chain of comparisons, as ZisK's did before its `feat/wasm-perf-steps` branch, pays for that at every jump of a Go function, and runs more steps with the profile than without.
+
 ## Creating a Custom Platform Implementation
 
 To add support for a new platform (e.g., "myplatform"), create a new file with the appropriate build tag:

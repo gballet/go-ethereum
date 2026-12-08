@@ -20,11 +20,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -177,6 +184,53 @@ func TestDecodePayload(t *testing.T) {
 	for i, header := range have.Witness.Headers {
 		if !headers[header.Hash()] {
 			t.Fatalf("header %d (%x) is not in the payload", i, header.Hash())
+		}
+	}
+}
+
+// BenchmarkPayloads does what the keeper does with a payload once it has read
+// it, for every payload (*.rlp, as cmd/fetchpayload writes them) of the
+// directory $KEEPER_PAYLOADS, or for the example payload.
+//
+// Its CPU profile over blocks of the chain the keeper is to prove, with the
+// build tags of the guest, is what build/keeper-pgo.go makes default.pgo
+// from: see the README.
+func BenchmarkPayloads(b *testing.B) {
+	payloads := [][]byte{payloadRlp}
+	if dir := os.Getenv("KEEPER_PAYLOADS"); dir != "" {
+		files, err := filepath.Glob(filepath.Join(dir, "*.rlp"))
+		if err != nil || len(files) == 0 {
+			b.Fatalf("no payloads in %s", dir)
+		}
+		payloads = payloads[:0]
+		for _, file := range files {
+			payload, err := os.ReadFile(file)
+			if err != nil {
+				b.Fatal(err)
+			}
+			payloads = append(payloads, payload)
+		}
+	}
+	// As in the guest, nothing is collected while a block executes.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	for b.Loop() {
+		for _, input := range payloads {
+			payload, err := decodePayload(input)
+			if err != nil {
+				b.Fatal(err)
+			}
+			chainConfig, err := getChainConfig(payload.ChainID)
+			if err != nil {
+				b.Fatal(err)
+			}
+			stateRoot, receiptRoot, err := core.ExecuteStateless(context.Background(), chainConfig, vm.Config{}, payload.Block, payload.Witness)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if stateRoot != payload.Block.Root() || receiptRoot != payload.Block.ReceiptHash() {
+				b.Fatalf("block %d: roots %x and %x, expected %x and %x", payload.Block.NumberU64(), stateRoot, receiptRoot, payload.Block.Root(), payload.Block.ReceiptHash())
+			}
+			runtime.GC()
 		}
 	}
 }
