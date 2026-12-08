@@ -464,7 +464,7 @@ type (
 )
 
 func (ch createObjectChange) revert(s *StateDB) {
-	delete(s.stateObjects, ch.account)
+	s.removeStateObject(ch.account)
 }
 
 func (ch createObjectChange) mutation() (common.Address, journalMutationKind, bool) {

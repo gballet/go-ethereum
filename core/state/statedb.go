@@ -92,6 +92,12 @@ type StateDB struct {
 	// processing a state transition.
 	stateObjects map[common.Address]*stateObject
 
+	// The object of the latest lookup in stateObjects, if lastObject is not
+	// nil. A contract reads and writes its storage through a lookup of its
+	// own object every time: most lookups repeat the one before.
+	lastAddress common.Address
+	lastObject  *stateObject
+
 	// This map holds 'deleted' objects. An object with the same address
 	// might also occur in the 'stateObjects' map due to account
 	// resurrection. The account value is tracked as the original value
@@ -605,7 +611,11 @@ func (s *StateDB) getStateObject(addr common.Address) *stateObject {
 		s.stateAccessList.AccountRead(addr)
 	}
 	// Prefer live objects if any is available
+	if s.lastObject != nil && s.lastAddress == addr {
+		return s.lastObject
+	}
 	if obj := s.stateObjects[addr]; obj != nil {
+		s.lastAddress, s.lastObject = addr, obj
 		return obj
 	}
 	// Short circuit if the account is already destructed in this block.
@@ -641,6 +651,13 @@ func (s *StateDB) getStateObject(addr common.Address) *stateObject {
 
 func (s *StateDB) setStateObject(object *stateObject) {
 	s.stateObjects[object.Address()] = object
+	s.lastAddress, s.lastObject = object.Address(), object
+}
+
+// removeStateObject drops the live object of an account.
+func (s *StateDB) removeStateObject(addr common.Address) {
+	delete(s.stateObjects, addr)
+	s.lastObject = nil
 }
 
 // getOrNewStateObject retrieves a state object or create a new state object if nil.
@@ -793,7 +810,7 @@ func (s *StateDB) Finalise(rules params.Rules) *bal.ConstructionBlockAccessList 
 			continue
 		}
 		if obj.selfDestructed || (rules.IsEIP158 && obj.empty()) {
-			delete(s.stateObjects, obj.address)
+			s.removeStateObject(obj.address)
 			s.markDelete(addr)
 
 			// We need to maintain account deletions explicitly (will remain
@@ -881,7 +898,7 @@ func (s *StateDB) finaliseAmsterdam(rules params.Rules) *bal.ConstructionBlockAc
 				s.setStateObject(o)
 				s.markUpdate(addr)
 			} else {
-				delete(s.stateObjects, obj.address)
+				s.removeStateObject(obj.address)
 				s.markDelete(addr)
 				if _, ok := s.stateObjectsDestruct[obj.address]; !ok {
 					s.stateObjectsDestruct[obj.address] = obj
@@ -890,7 +907,7 @@ func (s *StateDB) finaliseAmsterdam(rules params.Rules) *bal.ConstructionBlockAc
 
 		case rules.IsEIP158 && obj.empty():
 			// EIP-161: a touched, empty account is removed.
-			delete(s.stateObjects, obj.address)
+			s.removeStateObject(obj.address)
 			s.markDelete(addr)
 			if _, ok := s.stateObjectsDestruct[obj.address]; !ok {
 				s.stateObjectsDestruct[obj.address] = obj

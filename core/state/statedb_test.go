@@ -1515,3 +1515,57 @@ func TestStateUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// TestStateObjectLookups checks that getStateObject returns the live object
+// of an account whatever it returned before: once the object was replaced,
+// once a revert removed it, and once Finalise did.
+func TestStateObjectLookups(t *testing.T) {
+	state, _ := New(types.EmptyRootHash, NewDatabaseForTesting())
+	var (
+		a = common.Address{0xa}
+		b = common.Address{0xb}
+	)
+	check := func(when string) {
+		t.Helper()
+		for _, addr := range []common.Address{b, a, a, b, b, a} {
+			got := state.getStateObject(addr)
+			if want := state.stateObjects[addr]; got != want {
+				t.Fatalf("%s: getStateObject(%x) returns %p, the live object is %p", when, addr, got, want)
+			}
+		}
+	}
+	state.CreateAccount(a)
+	state.SetBalance(a, uint256.NewInt(1), tracing.BalanceChangeUnspecified)
+	check("created")
+
+	// A second object for the same account replaces the first, and what is
+	// written next goes to it.
+	first := state.getStateObject(a)
+	state.CreateAccount(a)
+	check("replaced")
+	state.SetNonce(a, 7, tracing.NonceChangeUnspecified)
+	if replaced := state.stateObjects[a]; replaced == first || replaced.Nonce() != 7 {
+		t.Fatalf("the nonce went to the object that was replaced")
+	}
+
+	// The revert of a creation takes the object away.
+	snapshot := state.Snapshot()
+	state.CreateAccount(b)
+	state.SetNonce(b, 1, tracing.NonceChangeUnspecified)
+	check("created b")
+	state.RevertToSnapshot(snapshot)
+	check("reverted b")
+	if state.Exist(b) {
+		t.Fatalf("b exists after the revert of its creation")
+	}
+
+	// So does Finalise for a destructed account, and for an empty one.
+	state.SelfDestruct(a)
+	state.CreateAccount(b)
+	check("destructed a, created an empty b")
+	state.Finalise(params.Rules{IsEIP158: true})
+	check("finalised")
+	if state.Exist(a) || state.Exist(b) {
+		t.Fatalf("after Finalise: a exists: %v, b exists: %v", state.Exist(a), state.Exist(b))
+	}
+}
