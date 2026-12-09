@@ -70,19 +70,16 @@ func (c *Contract) validJumpdest(dest *uint256.Int) bool {
 	if overflow || udest >= uint64(len(c.Code)) {
 		return false
 	}
-	// Only JUMPDESTs allowed for destinations
-	if OpCode(c.Code[udest]) != JUMPDEST {
-		return false
-	}
-	return c.isCode(udest)
+	return c.isJumpdest(udest)
 }
 
-// isCode returns true if the provided PC location is an actual opcode, as
-// opposed to a data-segment following a PUSHN operation.
-func (c *Contract) isCode(udest uint64) bool {
+// isJumpdest returns true if the provided PC location, which must be within
+// the code, is a JUMPDEST opcode, as opposed to a byte of that value in the
+// data-segment following a PUSHN operation.
+func (c *Contract) isJumpdest(udest uint64) bool {
 	// Do we already have an analysis laying around?
 	if c.analysis != nil {
-		return c.analysis.codeSegment(udest)
+		return c.analysis.jumpdest(udest)
 	}
 	// Do we have a contract hash already?
 	// If we do have a hash, that means it's a 'regular' contract. For regular
@@ -98,7 +95,7 @@ func (c *Contract) isCode(udest uint64) bool {
 		}
 		// Also stash it in current contract for faster access
 		c.analysis = analysis
-		return analysis.codeSegment(udest)
+		return analysis.jumpdest(udest)
 	}
 	// We don't have the code hash, most likely a piece of initcode not already
 	// in state trie. In that case, we do an analysis, and save it locally, so
@@ -107,7 +104,7 @@ func (c *Contract) isCode(udest uint64) bool {
 	if c.analysis == nil {
 		c.analysis = codeBitmap(c.Code)
 	}
-	return c.analysis.codeSegment(udest)
+	return c.analysis.jumpdest(udest)
 }
 
 // GetOp returns the n'th element in the contract's byte array
