@@ -72,12 +72,15 @@ func TestJumpDestAnalysisRandom(t *testing.T) {
 			}
 		}
 		want := make([]bool, len(code))
+		opcode := make([]bool, len(code)+33) // where an opcode is, or the end of the code
+		opcode[0] = true
 		for pc := 0; pc < len(code); pc++ {
 			if op := OpCode(code[pc]); op == JUMPDEST {
 				want[pc] = true
 			} else if op.IsPush() && op != PUSH0 {
 				pc += int(op - PUSH1 + 1)
 			}
+			opcode[pc+1] = true
 		}
 		bits := codeBitmap(code)
 		if len(bits) != len(code)/8+1 {
@@ -86,6 +89,20 @@ func TestJumpDestAnalysisRandom(t *testing.T) {
 		for pc := range code {
 			if bits.jumpdest(uint64(pc)) != want[pc] {
 				t.Fatalf("code %x: position %d is %v, expected %v", code, pc, !want[pc], want[pc])
+			}
+		}
+		// The walk that the analysis starts with in ZisK's own instruction
+		// set, on whatever this runs on: it marks what it goes over, which
+		// is all but the end of the code, and stops at an opcode, within
+		// the code.
+		walked := make(BitVec, len(code)/8+1)
+		end := int(codeBitmapWalk(code, walked))
+		if end != 0 && end >= len(code) || !opcode[end] || len(code) > 33 && end < len(code)-33 {
+			t.Fatalf("code %x: the walk stops at %d", code, end)
+		}
+		for pc := range code {
+			if walked.jumpdest(uint64(pc)) != (want[pc] && pc < end) {
+				t.Fatalf("code %x: the walk to %d has position %d as %v", code, end, pc, !want[pc])
 			}
 		}
 	}
