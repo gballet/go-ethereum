@@ -22,4 +22,9 @@ package trie
 // one is boxed on its own, as any value put in an interface.
 type childRefs struct{}
 
+func makeChildRefs() childRefs { return childRefs{} }
+
 func (childRefs) ref(i int, val []byte) node { return hashNode(val) }
+
+// put makes *dst the hash reference val, that of child i.
+func (childRefs) put(dst *node, i int, val []byte) { *dst = hashNode(val) }

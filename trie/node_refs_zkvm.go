@@ -33,12 +33,27 @@ type childRefs struct {
 	refs *[16]hashNode
 }
 
+// makeChildRefs returns the references of a full node about to be decoded,
+// with their array: a full node without a hash among its children is the
+// exception, and allocating here keeps the call out of the loop that fills it.
+func makeChildRefs() childRefs { return childRefs{refs: newChildRefs()} }
+
 func (c *childRefs) ref(i int, val []byte) node {
 	if c.refs == nil {
 		c.refs = newChildRefs()
 	}
 	c.refs[i] = hashNode(val)
 	return boxHashNode(&c.refs[i])
+}
+
+// put makes *dst the hash reference val, that of child i, of a childRefs that
+// makeChildRefs returned. It takes its receiver by value and writes the
+// interface where it goes: a receiver whose address is taken lives in memory,
+// and an interface returned comes back through it.
+func (c childRefs) put(dst *node, i int, val []byte) {
+	p := &c.refs[i]
+	*p = hashNode(val)
+	*(*iface)(unsafe.Pointer(dst)) = iface{tab: hashNodeTab, data: unsafe.Pointer(p)}
 }
 
 // iface is the runtime layout of a non-empty interface value.

@@ -212,29 +212,36 @@ func decodeShort(hash, elems []byte) (node, error) {
 func decodeFull(hash, elems []byte) (*fullNode, error) {
 	n := newFullNode()
 	n.flags = nodeFlag{hash: hash}
-	var refs childRefs
-	for i := 0; i < 16; i++ {
-		// Nearly every child is an empty slot (one byte) or a hash (33): those
-		// two are taken here, the embedded nodes and the malformed go through
-		// decodeRef. On a zkVM the call alone is most of a child's cost.
-		if len(elems) > 0 {
-			switch elems[0] {
-			case 0x80:
-				elems = elems[1:]
-				continue
-			case byte(0x80 + hashLen):
-				if len(elems) > hashLen {
-					n.Children[i] = refs.ref(i, elems[1:hashLen+1])
-					elems = elems[hashLen+1:]
-					continue
-				}
-			}
+	// Nearly every child is an empty slot (one byte) or a hash (33). Those
+	// are taken in a loop of their own, up to the first child that is
+	// neither: a loop that calls nothing, so that what it works on stays in
+	// registers. On a zkVM that is 27 instructions a child, and 39 with a
+	// call anywhere in the loop.
+	var (
+		refs = makeChildRefs()
+		i    = 0
+		off  = 0
+	)
+	for ; i < 16 && off < len(elems); i++ {
+		kind := elems[off]
+		if kind == 0x80 {
+			off++
+			continue
 		}
-		cld, rest, err := decodeRef(elems, &refs, i)
+		if kind != byte(0x80+hashLen) || len(elems)-off <= hashLen {
+			break
+		}
+		refs.put(&n.Children[i], i, elems[off+1:off+1+hashLen])
+		off += 1 + hashLen
+	}
+	elems = elems[off:]
+	// The embedded nodes, the malformed, and what follows them.
+	for rest := refs; i < 16; i++ {
+		cld, after, err := decodeRef(elems, &rest, i)
 		if err != nil {
 			return n, wrapError(err, fmt.Sprintf("[%d]", i))
 		}
-		n.Children[i], elems = cld, rest
+		n.Children[i], elems = cld, after
 	}
 	val, rest, err := rlp.SplitString(elems)
 	if err != nil {
