@@ -46,7 +46,7 @@ func opMul(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opDiv(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	x, y := scope.Stack.pop1Peek1()
-	y.Div(x, y)
+	wordDiv(y, x, y)
 	return nil, nil
 }
 
@@ -58,7 +58,7 @@ func opSdiv(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opMod(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	x, y := scope.Stack.pop1Peek1()
-	y.Mod(x, y)
+	wordMod(y, x, y)
 	return nil, nil
 }
 
@@ -178,7 +178,7 @@ func opAddmod(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opMulmod(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	x, y, z := scope.Stack.pop2Peek1()
-	z.MulMod(x, y, z)
+	wordMulMod(z, x, y, z)
 	return nil, nil
 }
 

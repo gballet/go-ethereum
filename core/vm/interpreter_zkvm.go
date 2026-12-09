@@ -777,11 +777,11 @@ mainLoop:
 			case MUL:
 				y.Mul(x, y)
 			case DIV:
-				y.Div(x, y)
+				wordDiv(y, x, y)
 			case SDIV:
 				y.SDiv(x, y)
 			case MOD:
-				y.Mod(x, y)
+				wordMod(y, x, y)
 			case SMOD:
 				y.SMod(x, y)
 			case SIGNEXTEND:
