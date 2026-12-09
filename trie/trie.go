@@ -456,7 +456,7 @@ func (t *Trie) insert(n node, prefix, key []byte, value node) (bool, node, error
 		if !dirty || err != nil {
 			return false, n, err
 		}
-		n.flags = t.newFlag()
+		n.flags = n.flags.childChanged(key[0])
 		n.Children[key[0]] = nn
 		return true, n, nil
 
@@ -652,7 +652,7 @@ func (t *Trie) delete(n node, prefix, key []byte) (bool, node, error) {
 		if !dirty || err != nil {
 			return false, n, err
 		}
-		n.flags = t.newFlag()
+		n.flags = n.flags.childChanged(key[0])
 		n.Children[key[0]] = nn
 
 		// Because n is a full node, it must've contained at least two children

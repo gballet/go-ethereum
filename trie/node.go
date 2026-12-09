@@ -81,6 +81,7 @@ func (n *fullNode) EncodeRLP(w io.Writer) error {
 // nodeFlag contains caching-related metadata about a node.
 type nodeFlag struct {
 	hash  hashNode // cached hash of the node (may be nil)
+	raw   rawNode  // the encoding a full node was read with, in a zkVM guest
 	dirty bool     // whether the node has changes that must be written to the database
 }
 
@@ -159,7 +160,7 @@ func decodeNodeUnsafe(hash, buf []byte) (node, error) {
 	if len(buf) == 0 {
 		return nil, io.ErrUnexpectedEOF
 	}
-	elems, _, err := rlp.SplitList(buf)
+	elems, after, err := rlp.SplitList(buf)
 	if err != nil {
 		return nil, fmt.Errorf("decode error: %v", err)
 	}
@@ -180,6 +181,9 @@ func decodeNodeUnsafe(hash, buf []byte) (node, error) {
 		return n, wrapError(err, "short")
 	}
 	n, err := decodeFull(hash, elems)
+	if err == nil && hash != nil {
+		n.flags.raw = rawOf(buf[:len(buf)-len(after)])
+	}
 	return n, wrapError(err, "full")
 }
 

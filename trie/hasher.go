@@ -127,6 +127,9 @@ func (h *hasher) encodeShortNode(n *shortNode) []byte {
 // return slice must be deep-copied explicitly, otherwise the underlying slice
 // will be reused later.
 func (h *hasher) encodeFullNode(n *fullNode) []byte {
+	if enc := h.patchFullNode(n); enc != nil {
+		return enc
+	}
 	if h.parallel {
 		return h.encodeFullNodeParallel(n)
 	}
