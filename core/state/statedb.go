@@ -135,6 +135,11 @@ type StateDB struct {
 	// Per-transaction access list
 	accessList *accessList
 
+	// The precompiles that the latest transaction was prepared with, and an
+	// access list of them alone, for the next one to start from a copy of.
+	warmPrecompiles    []common.Address
+	warmPrecompileList *accessList
+
 	// Per-transaction state access footprint for EIP-7928
 	stateAccessList *bal.ConstructionBlockAccessList
 
@@ -1533,18 +1538,13 @@ func (s *StateDB) CommitWithUpdate(rules params.Rules, block uint64) (common.Has
 func (s *StateDB) Prepare(rules params.Rules, sender, coinbase common.Address, dst *common.Address, precompiles []common.Address, list types.AccessList) {
 	if rules.IsEIP2929 {
 		// Clear out any leftover from previous executions
-		// Sized for the addresses added below: the precompiles alone grow an
-		// empty map several times over.
-		al := newAccessList(3 + len(precompiles) + len(list))
+		al := s.precompileAccessList(precompiles)
 		s.accessList = al
 
 		al.AddAddress(sender)
 		if dst != nil {
 			al.AddAddress(*dst)
 			// If it's a create-tx, the destination will be added inside evm.create
-		}
-		for _, addr := range precompiles {
-			al.AddAddress(addr)
 		}
 		for _, el := range list {
 			al.AddAddress(el.Address)
@@ -1562,6 +1562,24 @@ func (s *StateDB) Prepare(rules params.Rules, sender, coinbase common.Address, d
 	if rules.IsAmsterdam {
 		s.stateAccessList = bal.NewConstructionBlockAccessList()
 	}
+}
+
+// precompileAccessList returns a new access list with the precompiles in it.
+//
+// They are most of the addresses that a transaction starts with, some twenty
+// insertions into a map, and the same from one transaction to the next: the
+// list is built once and copied, which copies the map's memory rather than
+// hashing its keys. It has room for the addresses that Prepare adds to it,
+// which growing it would hash all over again.
+func (s *StateDB) precompileAccessList(precompiles []common.Address) *accessList {
+	if s.warmPrecompileList == nil || !slices.Equal(s.warmPrecompiles, precompiles) {
+		al := newAccessList(len(precompiles) + 16)
+		for _, addr := range precompiles {
+			al.AddAddress(addr)
+		}
+		s.warmPrecompiles, s.warmPrecompileList = slices.Clone(precompiles), al
+	}
+	return s.warmPrecompileList.Copy()
 }
 
 // AddAddressToAccessList adds the given address to the access list
