@@ -124,21 +124,24 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 		} else {
 			// Full node: the child at the key's next nibble, or the value at
 			// the end of the key (slot 16).
+			// The children before it are skipped by an offset, not by
+			// slicing: three words to bring up to date for each otherwise.
 			i := int(key[pos])
-			child = elems
+			off := 0
 			for range i {
 				// A child is a hash more often than not, where the trie
 				// is dense: nothing to work out the length of.
-				if len(child) > hashLen && child[0] == byte(0x80+hashLen) {
-					child = child[1+hashLen:]
+				if len(elems)-off > hashLen && elems[off] == byte(0x80+hashLen) {
+					off += 1 + hashLen
 					continue
 				}
-				n, err := rlpItemLen(child)
+				n, err := rlpItemLen(elems[off:])
 				if err != nil {
 					return nil, fmt.Errorf("invalid full node at path %x: %v", key[:pos], err)
 				}
-				child = child[n:]
+				off += n
 			}
+			child = elems[off:]
 			pos++
 			if i == 16 {
 				value, _, err := rlp.SplitString(child)

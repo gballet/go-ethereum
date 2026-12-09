@@ -144,3 +144,61 @@ func BenchmarkHexToKeybytes(b *testing.B) {
 		hexToKeybytes(testBytes)
 	}
 }
+
+// TestNibblesByWords checks the conversions that work on several bytes at a
+// time against the definition, a byte at a time: for every length around a
+// word's, at every alignment, and with bytes that are no nibbles where
+// nibbles are expected, which the definition has an answer for as well.
+func TestNibblesByWords(t *testing.T) {
+	prng := rand.New(rand.NewSource(11))
+	for round := range 4000 {
+		key := make([]byte, 8+prng.Intn(40))
+		prng.Read(key)
+		key = key[prng.Intn(8):] // any alignment
+
+		want := make([]byte, 2*len(key))
+		for i, b := range key {
+			want[2*i], want[2*i+1] = b/16, b%16
+		}
+		if have := keybytesToHex(key); !bytes.Equal(have, append(bytes.Clone(want), 16)) {
+			t.Fatalf("keybytesToHex(%x) = %x", key, have)
+		}
+		if have := writeHexKey(make([]byte, 2*len(key)+3), key); !bytes.Equal(have, want) {
+			t.Fatalf("writeHexKey(%x) = %x", key, have)
+		}
+
+		// Back again, from nibbles and, one time in four, from what is not.
+		nibbles := bytes.Clone(want)
+		if round%4 == 0 && len(nibbles) > 0 {
+			nibbles[prng.Intn(len(nibbles))] = byte(16 + prng.Intn(240))
+		}
+		back := make([]byte, len(nibbles)/2)
+		for i := range back {
+			back[i] = nibbles[2*i]<<4 | nibbles[2*i+1]
+		}
+		have := make([]byte, len(back))
+		decodeNibbles(nibbles, have)
+		if !bytes.Equal(have, back) {
+			t.Fatalf("decodeNibbles(%x) = %x, want %x", nibbles, have, back)
+		}
+
+		// A common prefix of every length, the other key longer, shorter or
+		// as long.
+		other := bytes.Clone(want)
+		cut := prng.Intn(len(other) + 1)
+		if cut < len(other) {
+			other[cut] ^= byte(1 + prng.Intn(15))
+		}
+		other = append(other, 1, 2, 3)[:prng.Intn(len(other)+4)]
+		n := 0
+		for n < len(want) && n < len(other) && want[n] == other[n] {
+			n++
+		}
+		if have := prefixLen(want, other); have != n {
+			t.Fatalf("prefixLen(%x, %x) = %d, want %d", want, other, have, n)
+		}
+		if have := prefixLen(other, want); have != n {
+			t.Fatalf("prefixLen(%x, %x) = %d, want %d", other, want, have, n)
+		}
+	}
+}
