@@ -56,8 +56,11 @@ const (
 
 // loadsUnaligned tells the architectures on which a big-endian word is best
 // read as a little-endian one, reversed: wasm has no instruction that reads
-// big-endian, and the others reverse in one.
-const loadsUnaligned = runtime.GOARCH == "wasm" || runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
+// big-endian, and the others reverse in one. That includes riscv64 with the
+// Zbb extension (GORISCV64=rva22u64), for which the compiler reads a
+// big-endian word a byte at a time, 22 instructions, as it assumes that no
+// load may be unaligned: a zkVM, which this file is for, has no such limit.
+const loadsUnaligned = runtime.GOARCH == "wasm" || runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "riscv64"
 
 // be64 returns the 8 bytes at p as a big-endian integer.
 func be64(p unsafe.Pointer) uint64 {
