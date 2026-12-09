@@ -41,10 +41,15 @@ type slot[V any] struct {
 }
 
 // key is a hash as four words: comparing those is four instructions, where
-// comparing the bytes is a call.
-type key [4]uint64
+// comparing the bytes is a call. They are fields rather than the elements of
+// an array, and read through a pointer rather than from a copy of the hash:
+// the compiler keeps the fields of a small struct in registers, and an array
+// or a copy in memory.
+type key struct {
+	a, b, c, d uint64
+}
 
-func keyOf(hash common.Hash) key {
+func keyOf(hash *common.Hash) key {
 	return key{
 		binary.LittleEndian.Uint64(hash[0:8]),
 		binary.LittleEndian.Uint64(hash[8:16]),
@@ -54,10 +59,10 @@ func keyOf(hash common.Hash) key {
 }
 
 func (k key) hash() (h common.Hash) {
-	binary.LittleEndian.PutUint64(h[0:8], k[0])
-	binary.LittleEndian.PutUint64(h[8:16], k[1])
-	binary.LittleEndian.PutUint64(h[16:24], k[2])
-	binary.LittleEndian.PutUint64(h[24:32], k[3])
+	binary.LittleEndian.PutUint64(h[0:8], k.a)
+	binary.LittleEndian.PutUint64(h[8:16], k.b)
+	binary.LittleEndian.PutUint64(h[16:24], k.c)
+	binary.LittleEndian.PutUint64(h[24:32], k.d)
 	return h
 }
 
@@ -77,7 +82,7 @@ func (t *Table[V]) Get(hash common.Hash) (V, bool) {
 		var zero V
 		return zero, false
 	}
-	k := keyOf(hash)
+	k := keyOf(&hash)
 	mask := uint64(len(t.slots) - 1)
 	for i := t.index(k); ; i = (i + 1) & mask {
 		s := &t.slots[i]
@@ -93,7 +98,7 @@ func (t *Table[V]) Get(hash common.Hash) (V, bool) {
 
 // Put stores value under hash, replacing an earlier value.
 func (t *Table[V]) Put(hash common.Hash, value V) {
-	t.put(keyOf(hash), value)
+	t.put(keyOf(&hash), value)
 }
 
 func (t *Table[V]) put(k key, value V) {
@@ -120,7 +125,7 @@ func (t *Table[V]) Delete(hash common.Hash) {
 	if t.n == 0 {
 		return
 	}
-	k := keyOf(hash)
+	k := keyOf(&hash)
 	mask := uint64(len(t.slots) - 1)
 	i := t.index(k)
 	for ; ; i = (i + 1) & mask {
@@ -160,7 +165,7 @@ func (t *Table[V]) Range(f func(hash common.Hash, value V) bool) {
 // index returns the slot of a key's first probe: the table holds at most
 // half its slots, so a probe sequence is short.
 func (t *Table[V]) index(k key) uint64 {
-	return k[0] & uint64(len(t.slots)-1)
+	return k.a & uint64(len(t.slots)-1)
 }
 
 // grow rebuilds the table with at least 2n slots, a power of two.
