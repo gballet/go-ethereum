@@ -77,6 +77,14 @@ func be64(p unsafe.Pointer) uint64 {
 // words, which is longer than the loads and stores written out.
 const copiesItems = runtime.GOARCH == "zisk"
 
+// le64 returns the 8 bytes at p as a little-endian integer.
+func le64(p unsafe.Pointer) uint64 {
+	if loadsUnaligned {
+		return *(*uint64)(p)
+	}
+	return binary.LittleEndian.Uint64((*[8]byte)(p)[:])
+}
+
 // be16 returns the 2 bytes at p as a big-endian integer.
 func be16(p unsafe.Pointer) uint64 {
 	if loadsUnaligned {
@@ -99,6 +107,8 @@ const (
 	slowTable   = iota // its handler, through the table
 	slowAnalyse        // the jump destination analysis
 	slowArith          // its arithmetic, in uint256
+	slowArith3         // the same, of three operands
+	slowJump           // the check of its destination
 )
 
 // How execLocal ends, when it is not a handler that ends it.
@@ -127,7 +137,8 @@ func (evm *EVM) execLocal(scope *ScopeContext) ([]byte, error) {
 		codeLen  = uint64(len(code))
 		at       = new(uint64) // pc where the handlers and the calls find it
 		exit     int
-		need     int // the items the opcode needs, on exitUnderflow
+		need     int    // the items the opcode needs, on exitUnderflow
+		target   uint64 // where the jump goes, on slowJump
 
 		// The gas left and the stack of this frame: lo is its first item,
 		// top the slot after its last, hi where top is when it is full.
@@ -474,15 +485,16 @@ mainLoop:
 				}
 				top = unsafe.Add(top, -wordBytes)
 				dest := (*uint256.Int)(top)
-				if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= lastPC || !contract.analysis.jumpdest(dest[0]) {
-					// Not a destination, unless it is a JUMPDEST that ends
-					// the code: the handler's, as that byte always is.
-					if dest[1]|dest[2]|dest[3] == 0 && dest[0] == lastPC && contract.analysis.jumpdest(dest[0]) {
-						ip = unsafe.Add(base, dest[0])
-						continue
-					}
+				if dest[1]|dest[2]|dest[3] != 0 {
 					exit = exitInvalidJump
 					break mainLoop
+				}
+				if dest[0] >= lastPC || !contract.analysis.jumpdest(dest[0]) {
+					// Not a destination that the analysis has, and it does
+					// not have them all (see newAnalysis), or one at the end
+					// of the code, where no body goes.
+					slow, target = slowJump, dest[0]
+					break
 				}
 				// The destination is a JUMPDEST, which is nothing but its
 				// gas: taken here, it is not an opcode to fetch.
@@ -517,13 +529,13 @@ mainLoop:
 					ip = unsafe.Add(ip, 1)
 					continue
 				}
-				if q[5]|q[6]|q[7] != 0 || q[4] >= lastPC || !contract.analysis.jumpdest(q[4]) {
-					if q[5]|q[6]|q[7] == 0 && q[4] == lastPC && contract.analysis.jumpdest(q[4]) {
-						ip = unsafe.Add(base, q[4])
-						continue
-					}
+				if q[5]|q[6]|q[7] != 0 {
 					exit = exitInvalidJump
 					break mainLoop
+				}
+				if q[4] >= lastPC || !contract.analysis.jumpdest(q[4]) {
+					slow, target = slowJump, q[4]
+					break
 				}
 				if gas < params.JumpdestGas {
 					exit = exitOutOfGas
@@ -878,6 +890,21 @@ mainLoop:
 			}
 		}
 
+		if slow == slowJump && target >= 32 && target < lastPC && OpCode(*(*byte)(unsafe.Add(base, target))) == JUMPDEST {
+			// A jump to a destination that the analysis does not have yet.
+			// Three in four are seen to be one from the 32 bytes before
+			// them, none of which can be a PUSH that reaches it (see
+			// pushReach, which this is without its call: the loop calls
+			// nothing). The jump is paid for and its operands are popped: it
+			// is taken to the JUMPDEST, the opcode to execute next.
+			p := unsafe.Add(base, target-32)
+			w3, w2, w1, w0 := le64(p), le64(unsafe.Add(p, 8)), le64(unsafe.Add(p, 16)), le64(unsafe.Add(p, 24))
+			if ((w3&reachLow7+reach32)&^w3|(w2&reachLow7+reach24)&^w2|(w1&reachLow7+reach16)&^w1|(w0&reachLow7+reach8)&^w0)&reachHigh == 0 {
+				contract.analysis[target/8] |= 1 << (target % 8)
+				ip = unsafe.Add(base, target)
+				continue
+			}
+		}
 		// What follows calls: the locals go where the callees find them.
 		spent := contract.Gas.ExecutionGas - gas
 		contract.Gas.ExecutionGas = gas
@@ -886,11 +913,20 @@ mainLoop:
 
 		switch slow {
 		case slowAnalyse:
-			// The first jump of the contract: have its code analysed, and
-			// come back to the opcode.
+			// The first jump of the contract: have it find its analysis, or
+			// make one, and come back to the opcode.
 			stack.size, stack.inner.top = sp, stack.bottom+sp
 			*at = uint64(uintptr(ip) - uintptr(base))
 			contract.isJumpdest(0)
+
+		case slowJump:
+			// A jump that is paid for, with its operands popped: the JUMPDEST
+			// it goes to, if it is one, is the opcode to execute next.
+			stack.size, stack.inner.top = sp, stack.bottom+sp
+			if target >= codeLen || !contract.isJumpdest(target) {
+				return nil, ErrInvalidJump
+			}
+			*at = target
 
 		case slowArith:
 			// The arithmetic that uint256 does in a function of its own,
