@@ -38,11 +38,11 @@ import (
 //
 // execLocal is the dispatch for such guests. The opcodes that make up nine
 // tenths of what contracts execute have their bodies here, working on the
-// frame's state held in local variables: the program counter, the gas left,
-// and the top of the stack as a pointer into the stack arena. Everything else
-// goes through the per-fork table, as in the default case of the generated
-// dispatch, after the locals have been written back to where the handlers
-// expect them.
+// frame's state held in local variables: the program counter as a pointer
+// into the code, the gas left, and the top of the stack as a pointer into
+// the stack arena. Everything else goes through the per-fork table, as in
+// the default case of the generated dispatch, after the locals have been
+// written back to where the handlers expect them.
 //
 // The bodies restate what the handlers in instructions.go do, and the stack
 // bounds and gas they are entered with restate the instruction tables;
@@ -68,6 +68,21 @@ func be64(p unsafe.Pointer) uint64 {
 		return bits.ReverseBytes64(*(*uint64)(p))
 	}
 	return binary.BigEndian.Uint64((*[8]byte)(p)[:])
+}
+
+// copiesItems is whether to copy a stack item as a whole rather than as its
+// four words. In ZisK's own instruction set a copy of any length is one
+// instruction, so a DUP is one where it was eight and a SWAP three where it
+// was sixteen. The compilers of the other guests make it a loop over the
+// words, which is longer than the loads and stores written out.
+const copiesItems = runtime.GOARCH == "zisk"
+
+// be16 returns the 2 bytes at p as a big-endian integer.
+func be16(p unsafe.Pointer) uint64 {
+	if loadsUnaligned {
+		return uint64(bits.ReverseBytes16(*(*uint16)(p)))
+	}
+	return uint64(binary.BigEndian.Uint16((*[2]byte)(p)[:]))
 }
 
 // putBE64 writes v at p, big-endian.
@@ -97,7 +112,7 @@ const (
 
 // execLocal is the interpreter's untraced loop in zkVM guests.
 //
-// The loop keeps pc, gas and top in registers only as long as it calls
+// The loop keeps ip, gas and top in registers only as long as it calls
 // nothing: a value that is live across a call is written to the stack where
 // it is defined, which for these is every iteration. So whatever calls (a
 // handler, the jump destination analysis, the allocation of an error) first
@@ -110,7 +125,6 @@ func (evm *EVM) execLocal(scope *ScopeContext) ([]byte, error) {
 		mem      = scope.Memory
 		code     = contract.Code
 		codeLen  = uint64(len(code))
-		pc       uint64
 		at       = new(uint64) // pc where the handlers and the calls find it
 		exit     int
 		need     int // the items the opcode needs, on exitUnderflow
@@ -122,12 +136,31 @@ func (evm *EVM) execLocal(scope *ScopeContext) ([]byte, error) {
 		top = unsafe.Add(lo, stack.size*wordBytes)
 		hi  = unsafe.Add(lo, stackLimitBytes)
 	)
+	if codeLen == 0 {
+		return nil, nil // STOP
+	}
+	var (
+		// The pc as the address of its opcode, which is then a load rather
+		// than an addition and a load, with the data of a PUSH at a fixed
+		// distance from it: base is where the code starts and limit where it
+		// ends, last and lastPC where its last byte is.
+		//
+		// ip is always the address of a byte of the code. Past its end it
+		// would be a pointer to whatever is there, which the checks of
+		// pointer arithmetic (-race, -d=checkptr) refuse and the garbage
+		// collector may take for a reference. So no body here advances it
+		// to the end: the last byte of the code is the handlers', whatever
+		// it is, as is a PUSH whose data ends the code, and the handlers
+		// leave their pc in at.
+		base   = unsafe.Pointer(&code[0])
+		limit  = uintptr(base) + uintptr(codeLen)
+		last   = limit - 1
+		lastPC = codeLen - 1
+		ip     = base
+	)
 mainLoop:
 	for {
-		if pc >= codeLen {
-			break // STOP
-		}
-		op := OpCode(code[pc])
+		op := OpCode(*(*byte)(ip))
 		slow := slowTable
 		// The opcodes are told apart by comparisons, and a switch over all of
 		// them makes six for each, whichever it is: there is no jump through a
@@ -138,13 +171,19 @@ mainLoop:
 		// among them: a DUP is three comparisons from here, PUSH1 three, a jump
 		// five.
 		switch {
+		case uintptr(ip) >= last:
+			// The last byte of the code: the handlers', whatever it is.
 		case op >= PUSH1:
 			switch {
 			case op >= DUP1:
 				switch {
 				case op <= DUP16:
-					n := uintptr(op-DUP1) + 1
-					if uintptr(top)-uintptr(lo) < n*wordBytes {
+					// The item's distance from the top, in a machine word:
+					// arithmetic on an opcode is on a byte, and is brought
+					// back to one after every operation.
+					n := uintptr(op) - uintptr(DUP1) + 1
+					depth := n * wordBytes
+					if uintptr(top)-uintptr(lo) < depth {
 						exit, need = exitUnderflow, int(n)
 						break mainLoop
 					}
@@ -157,15 +196,20 @@ mainLoop:
 						break mainLoop
 					}
 					gas -= GasFastestStep
-					src, dst := (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes))), (*uint256.Int)(top)
-					dst[0], dst[1], dst[2], dst[3] = src[0], src[1], src[2], src[3]
+					src, dst := (*uint256.Int)(unsafe.Add(top, -int(depth))), (*uint256.Int)(top)
+					if copiesItems {
+						*dst = *src
+					} else {
+						dst[0], dst[1], dst[2], dst[3] = src[0], src[1], src[2], src[3]
+					}
 					top = unsafe.Add(top, wordBytes)
-					pc++
+					ip = unsafe.Add(ip, 1)
 					continue
 
 				case op <= SWAP16:
-					n := uintptr(op-SWAP1) + 2
-					if uintptr(top)-uintptr(lo) < n*wordBytes {
+					n := uintptr(op) - uintptr(SWAP1) + 2
+					depth := n * wordBytes
+					if uintptr(top)-uintptr(lo) < depth {
 						exit, need = exitUnderflow, int(n)
 						break mainLoop
 					}
@@ -174,15 +218,22 @@ mainLoop:
 						break mainLoop
 					}
 					gas -= GasFastestStep
-					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes)))
-					a0, a1, a2, a3 := a[0], a[1], a[2], a[3]
-					a[0], a[1], a[2], a[3] = b[0], b[1], b[2], b[3]
-					b[0], b[1], b[2], b[3] = a0, a1, a2, a3
-					pc++
+					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -int(depth)))
+					if copiesItems {
+						*a, *b = *b, *a
+					} else {
+						a0, a1, a2, a3 := a[0], a[1], a[2], a[3]
+						a[0], a[1], a[2], a[3] = b[0], b[1], b[2], b[3]
+						b[0], b[1], b[2], b[3] = a0, a1, a2, a3
+					}
+					ip = unsafe.Add(ip, 1)
 					continue
 				}
 
 			case op == PUSH1:
+				if uintptr(ip)+2 >= limit {
+					break // no data, or nothing after it: the handler's case
+				}
 				if top == hi {
 					exit = exitOverflow
 					break mainLoop
@@ -193,15 +244,15 @@ mainLoop:
 				}
 				gas -= GasFastestStep
 				w := (*uint256.Int)(top)
-				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
-				if pc+1 < codeLen {
-					w[0] = uint64(code[pc+1])
-				}
+				w[0], w[1], w[2], w[3] = uint64(*(*byte)(unsafe.Add(ip, 1))), 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc += 2
+				ip = unsafe.Add(ip, 2)
 				continue
 
 			case op == PUSH2:
+				if uintptr(ip)+4 >= limit {
+					break // not all its data, or not two bytes after it: the handler's case
+				}
 				if top == hi {
 					exit = exitOverflow
 					break mainLoop
@@ -211,15 +262,42 @@ mainLoop:
 					break mainLoop
 				}
 				gas -= GasFastestStep
-				w := (*uint256.Int)(top)
-				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
-				if pc+2 < codeLen {
-					w[0] = uint64(code[pc+1])<<8 | uint64(code[pc+2])
-				} else if pc+1 < codeLen {
-					w[0] = uint64(code[pc+1]) << 8
+				data := be16(unsafe.Add(ip, 1))
+				// A jump takes its destination from a PUSH2 in nearly all the
+				// code there is, and the destination is a JUMPDEST, so the
+				// three are one opcode to fetch and to tell apart rather than
+				// three, when all three succeed: what is left of them is
+				// their gas, the condition to pop and the pc. If one of them
+				// may fail it is left to fail by itself, after the push below.
+				if next := OpCode(*(*byte)(unsafe.Add(ip, 3))); next == JUMP || next == JUMPI {
+					if a := contract.analysis; a != nil && gas >= GasSlowStep+params.JumpdestGas && !evm.abort.Load() {
+						if next == JUMP {
+							if data < lastPC && a.jumpdest(data) {
+								gas -= GasMidStep + params.JumpdestGas
+								ip = unsafe.Add(base, data+1)
+								continue
+							}
+						} else if top != lo {
+							cond := (*uint256.Int)(unsafe.Add(top, -wordBytes))
+							if cond[0]|cond[1]|cond[2]|cond[3] == 0 {
+								gas -= GasSlowStep
+								top = unsafe.Pointer(cond)
+								ip = unsafe.Add(ip, 4)
+								continue
+							}
+							if data < lastPC && a.jumpdest(data) {
+								gas -= GasSlowStep + params.JumpdestGas
+								top = unsafe.Pointer(cond)
+								ip = unsafe.Add(base, data+1)
+								continue
+							}
+						}
+					}
 				}
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = data, 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc += 3
+				ip = unsafe.Add(ip, 3)
 				continue
 
 			default:
@@ -228,9 +306,9 @@ mainLoop:
 					// The data are the low bytes of the 8 that end with them, as
 					// long as the code has that many before their end and all of
 					// them: at either end of the code the handler sorts it out.
-					n := uint64(op-PUSH1) + 1
-					end := pc + 1 + n
-					if end > codeLen || end < 8 {
+					n := uintptr(op-PUSH1) + 1
+					end := uintptr(ip) + 1 + n
+					if end >= limit || end-uintptr(base) < 8 {
 						break
 					}
 					if top == hi {
@@ -243,15 +321,15 @@ mainLoop:
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
-					w[0] = be64(unsafe.Pointer(&code[end-8])) & (1<<(8*n) - 1)
+					w[0] = be64(unsafe.Add(ip, int(n)-7)) & (1<<(8*n) - 1)
 					w[1], w[2], w[3] = 0, 0, 0
 					top = unsafe.Add(top, wordBytes)
-					pc = end
+					ip = unsafe.Add(ip, 1+n)
 					continue
 
 				case PUSH20:
-					end := pc + 21
-					if end > codeLen || end < 24 {
+					// The 24 bytes that end with the data start 3 before the opcode.
+					if uintptr(ip)+21 >= limit || uintptr(ip)-uintptr(base) < 3 {
 						break
 					}
 					if top == hi {
@@ -264,17 +342,16 @@ mainLoop:
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
-					w[0] = be64(unsafe.Pointer(&code[end-8]))
-					w[1] = be64(unsafe.Pointer(&code[end-16]))
-					w[2] = be64(unsafe.Pointer(&code[end-24])) & 0xffffffff
+					w[0] = be64(unsafe.Add(ip, 13))
+					w[1] = be64(unsafe.Add(ip, 5))
+					w[2] = be64(unsafe.Add(ip, -3)) & 0xffffffff
 					w[3] = 0
 					top = unsafe.Add(top, wordBytes)
-					pc = end
+					ip = unsafe.Add(ip, 21)
 					continue
 
 				case PUSH32:
-					end := pc + 33
-					if end > codeLen {
+					if uintptr(ip)+33 >= limit {
 						break
 					}
 					if top == hi {
@@ -287,20 +364,20 @@ mainLoop:
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
-					w[0] = be64(unsafe.Pointer(&code[end-8]))
-					w[1] = be64(unsafe.Pointer(&code[end-16]))
-					w[2] = be64(unsafe.Pointer(&code[end-24]))
-					w[3] = be64(unsafe.Pointer(&code[end-32]))
+					w[0] = be64(unsafe.Add(ip, 25))
+					w[1] = be64(unsafe.Add(ip, 17))
+					w[2] = be64(unsafe.Add(ip, 9))
+					w[3] = be64(unsafe.Add(ip, 1))
 					top = unsafe.Add(top, wordBytes)
-					pc = end
+					ip = unsafe.Add(ip, 33)
 					continue
 
 				case PUSH9, PUSH10, PUSH11, PUSH12, PUSH13, PUSH14, PUSH15, PUSH16, PUSH17, PUSH18, PUSH19,
 					PUSH21, PUSH22, PUSH23, PUSH24, PUSH25, PUSH26, PUSH27, PUSH28, PUSH29, PUSH30, PUSH31:
 					// As for the short ones, with the 32 bytes that end with the data.
-					n := uint64(op-PUSH1) + 1
-					end := pc + 1 + n
-					if end > codeLen || end < 32 {
+					n := uintptr(op-PUSH1) + 1
+					end := uintptr(ip) + 1 + n
+					if end >= limit || end-uintptr(base) < 32 {
 						break
 					}
 					if top == hi {
@@ -313,10 +390,11 @@ mainLoop:
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
-					w[0] = be64(unsafe.Pointer(&code[end-8]))
-					w[1] = be64(unsafe.Pointer(&code[end-16]))
-					w[2] = be64(unsafe.Pointer(&code[end-24]))
-					w[3] = be64(unsafe.Pointer(&code[end-32]))
+					p := unsafe.Add(ip, int(n)-31) // the 32 bytes
+					w[0] = be64(unsafe.Add(p, 24))
+					w[1] = be64(unsafe.Add(p, 16))
+					w[2] = be64(unsafe.Add(p, 8))
+					w[3] = be64(p)
 					switch {
 					case n <= 16:
 						w[1] &= 1<<(8*(n-8)) - 1
@@ -328,7 +406,7 @@ mainLoop:
 						w[3] &= 1<<(8*(n-24)) - 1
 					}
 					top = unsafe.Add(top, wordBytes)
-					pc = end
+					ip = unsafe.Add(ip, 1+n)
 					continue
 				}
 			}
@@ -351,7 +429,7 @@ mainLoop:
 				w := (*uint256.Int)(top)
 				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case POP:
@@ -365,7 +443,7 @@ mainLoop:
 				}
 				gas -= GasQuickStep
 				top = unsafe.Add(top, -wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case JUMPDEST:
@@ -374,7 +452,7 @@ mainLoop:
 					break mainLoop
 				}
 				gas -= params.JumpdestGas
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case JUMP:
@@ -396,11 +474,24 @@ mainLoop:
 				}
 				top = unsafe.Add(top, -wordBytes)
 				dest := (*uint256.Int)(top)
-				if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= codeLen || !contract.analysis.jumpdest(dest[0]) {
+				if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= lastPC || !contract.analysis.jumpdest(dest[0]) {
+					// Not a destination, unless it is a JUMPDEST that ends
+					// the code: the handler's, as that byte always is.
+					if dest[1]|dest[2]|dest[3] == 0 && dest[0] == lastPC && contract.analysis.jumpdest(dest[0]) {
+						ip = unsafe.Add(base, dest[0])
+						continue
+					}
 					exit = exitInvalidJump
 					break mainLoop
 				}
-				pc = dest[0]
+				// The destination is a JUMPDEST, which is nothing but its
+				// gas: taken here, it is not an opcode to fetch.
+				if gas < params.JumpdestGas {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= params.JumpdestGas
+				ip = unsafe.Add(base, dest[0]+1)
 				continue
 
 			case JUMPI:
@@ -423,14 +514,23 @@ mainLoop:
 				top = unsafe.Add(top, -2*wordBytes)
 				q := (*[8]uint64)(top) // the condition, then the destination
 				if q[0]|q[1]|q[2]|q[3] == 0 {
-					pc++
+					ip = unsafe.Add(ip, 1)
 					continue
 				}
-				if q[5]|q[6]|q[7] != 0 || q[4] >= codeLen || !contract.analysis.jumpdest(q[4]) {
+				if q[5]|q[6]|q[7] != 0 || q[4] >= lastPC || !contract.analysis.jumpdest(q[4]) {
+					if q[5]|q[6]|q[7] == 0 && q[4] == lastPC && contract.analysis.jumpdest(q[4]) {
+						ip = unsafe.Add(base, q[4])
+						continue
+					}
 					exit = exitInvalidJump
 					break mainLoop
 				}
-				pc = q[4]
+				if gas < params.JumpdestGas {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= params.JumpdestGas
+				ip = unsafe.Add(base, q[4]+1)
 				continue
 
 			case MLOAD:
@@ -451,7 +551,7 @@ mainLoop:
 				gas -= GasFastestStep
 				b := unsafe.Pointer(&store[w[0]])
 				w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case MSTORE:
@@ -475,7 +575,7 @@ mainLoop:
 				putBE64(unsafe.Add(b, 16), q[1])
 				putBE64(unsafe.Add(b, 24), q[0])
 				top = unsafe.Add(top, -2*wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case GAS:
@@ -491,7 +591,7 @@ mainLoop:
 				w := (*uint256.Int)(top)
 				w[0], w[1], w[2], w[3] = gas, 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 			}
 
@@ -514,7 +614,7 @@ mainLoop:
 				q[1], c = bits.Add64(q[5], q[1], c)
 				q[2], c = bits.Add64(q[6], q[2], c)
 				q[3], _ = bits.Add64(q[7], q[3], c)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case SUB:
@@ -534,7 +634,7 @@ mainLoop:
 				q[1], c = bits.Sub64(q[5], q[1], c)
 				q[2], c = bits.Sub64(q[6], q[2], c)
 				q[3], _ = bits.Sub64(q[7], q[3], c)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case LT:
@@ -555,7 +655,7 @@ mainLoop:
 				_, c = bits.Sub64(q[6], q[2], c)
 				_, c = bits.Sub64(q[7], q[3], c)
 				q[0], q[1], q[2], q[3] = c, 0, 0, 0
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case GT:
@@ -576,7 +676,7 @@ mainLoop:
 				_, c = bits.Sub64(q[2], q[6], c)
 				_, c = bits.Sub64(q[3], q[7], c)
 				q[0], q[1], q[2], q[3] = c, 0, 0, 0
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case EQ:
@@ -596,7 +696,7 @@ mainLoop:
 					eq = 1
 				}
 				q[0], q[1], q[2], q[3] = eq, 0, 0, 0
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case AND:
@@ -612,7 +712,7 @@ mainLoop:
 				top = unsafe.Add(top, -wordBytes)
 				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
 				q[0], q[1], q[2], q[3] = q[0]&q[4], q[1]&q[5], q[2]&q[6], q[3]&q[7]
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case OR:
@@ -628,7 +728,7 @@ mainLoop:
 				top = unsafe.Add(top, -wordBytes)
 				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
 				q[0], q[1], q[2], q[3] = q[0]|q[4], q[1]|q[5], q[2]|q[6], q[3]|q[7]
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case XOR:
@@ -644,7 +744,7 @@ mainLoop:
 				top = unsafe.Add(top, -wordBytes)
 				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
 				q[0], q[1], q[2], q[3] = q[0]^q[4], q[1]^q[5], q[2]^q[6], q[3]^q[7]
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case MUL, DIV, SDIV, MOD, SMOD, SIGNEXTEND:
@@ -703,7 +803,7 @@ mainLoop:
 					zero = 1
 				}
 				w[0], w[1], w[2], w[3] = zero, 0, 0, 0
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case NOT:
@@ -718,7 +818,7 @@ mainLoop:
 				gas -= GasFastestStep
 				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
 				w[0], w[1], w[2], w[3] = ^w[0], ^w[1], ^w[2], ^w[3]
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case CALLDATALOAD:
@@ -738,7 +838,7 @@ mainLoop:
 				gas -= GasFastestStep
 				b := unsafe.Pointer(&input[w[0]])
 				w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case RETURNDATASIZE:
@@ -757,7 +857,7 @@ mainLoop:
 				w := (*uint256.Int)(top)
 				w[0], w[1], w[2], w[3] = uint64(len(evm.returnData)), 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 
 			case CALLDATASIZE:
@@ -773,7 +873,7 @@ mainLoop:
 				w := (*uint256.Int)(top)
 				w[0], w[1], w[2], w[3] = uint64(len(contract.Input)), 0, 0, 0
 				top = unsafe.Add(top, wordBytes)
-				pc++
+				ip = unsafe.Add(ip, 1)
 				continue
 			}
 		}
@@ -789,7 +889,7 @@ mainLoop:
 			// The first jump of the contract: have its code analysed, and
 			// come back to the opcode.
 			stack.size, stack.inner.top = sp, stack.bottom+sp
-			*at = pc
+			*at = uint64(uintptr(ip) - uintptr(base))
 			contract.isJumpdest(0)
 
 		case slowArith:
@@ -798,7 +898,7 @@ mainLoop:
 			// are two items and has charged its gas.
 			x, y := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -2*wordBytes))
 			stack.size, stack.inner.top = sp-1, stack.bottom+sp-1
-			*at = pc + 1
+			*at = uint64(uintptr(ip)-uintptr(base)) + 1
 			switch op {
 			case MUL:
 				y.Mul(x, y)
@@ -854,7 +954,7 @@ mainLoop:
 			// Any other opcode, and those above in the cases they leave to
 			// their handlers, through the table.
 			stack.size, stack.inner.top = sp, stack.bottom+sp
-			*at = pc
+			*at = uint64(uintptr(ip) - uintptr(base))
 			operation := evm.table[op]
 			if sp < operation.minStack {
 				return nil, &ErrStackUnderflow{stackLen: sp, required: operation.minStack}
@@ -884,11 +984,17 @@ mainLoop:
 		}
 
 		// A call made by a handler may have moved the stack arena.
-		pc = *at
 		gas = contract.Gas.ExecutionGas
 		lo = unsafe.Pointer(&stack.inner.data[stack.bottom])
 		top = unsafe.Add(lo, stack.size*wordBytes)
 		hi = unsafe.Add(lo, stackLimitBytes)
+		// The handlers may leave the pc at the end of the code, or past it
+		// after a PUSH that the code cuts short: STOP.
+		pc := *at
+		if pc >= codeLen {
+			break
+		}
+		ip = unsafe.Add(base, pc)
 	}
 	// The loop ended on one of its own opcodes.
 	spent := contract.Gas.ExecutionGas - gas
