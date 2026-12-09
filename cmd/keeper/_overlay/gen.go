@@ -46,6 +46,14 @@
 //     and two from sync/atomic. With it go the fast paths of Mutex and Pool.
 //   - memmove_wasm.s: memmove takes its arguments from the stack.
 //
+// And the compiler takes the bytes of a big-endian word one at a time, having
+// no instruction that reverses them:
+//
+//   - encoding_binary.go and internal_byteorder.go: a word is one load, or
+//     one store, and a reversal in registers. The riscv64 guest has the two
+//     as well, for both byte orders: there the compiler does not load a word
+//     that may be unaligned, which a zkVM does like any other.
+//
 // One is there for what the module holds, not for what it executes: a ZisK
 // built without its float library refuses a module with a floating-point
 // instruction, and with -gcflags=all=-d=softfloat the compiler emits none.
@@ -95,6 +103,8 @@ var replacements = []struct{ file, replaces, original string }{
 	{"sync_atomic_doc_64.go", "sync/atomic/doc_64.go", "0434f660a650bc6a1eaf9b8c48205ed0ce8c18b53001e949dde7662d04bde9ea"},
 	{"sync_atomic_asm.s", "sync/atomic/asm.s", "0d82e9b2a1e68008568b03a6eda89769a33d141beac22d20124e89e951d452d4"},
 	{"memmove_wasm.s", "runtime/memmove_wasm.s", "1f5cc91a77bc47b2d7bafab90df1ab24e950d1315e1e14243f2d23ab1a726bac"},
+	{"encoding_binary.go", "encoding/binary/binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
+	{"internal_byteorder.go", "internal/byteorder/byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
 }
 
 func main() {

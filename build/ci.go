@@ -133,6 +133,9 @@ var (
 				{"src/sync/atomic/doc_64.go", "_overlay/sync_atomic_doc_64.go", "0434f660a650bc6a1eaf9b8c48205ed0ce8c18b53001e949dde7662d04bde9ea"},
 				{"src/sync/atomic/asm.s", "_overlay/sync_atomic_asm.s", "0d82e9b2a1e68008568b03a6eda89769a33d141beac22d20124e89e951d452d4"},
 				{"src/runtime/memmove_wasm.s", "_overlay/memmove_wasm.s", "1f5cc91a77bc47b2d7bafab90df1ab24e950d1315e1e14243f2d23ab1a726bac"},
+				// A big-endian word in one load, reversed.
+				{"src/encoding/binary/binary.go", "_overlay/encoding_binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
+				{"src/internal/byteorder/byteorder.go", "_overlay/internal_byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
 			},
 			// The allocator of the overlay is mallocgc: the compiler is not
 			// to call the size-specialized ones.
@@ -189,6 +192,10 @@ var (
 				{"src/math/exp2_asm.go", "_overlay/math_exp2_asm.go", "9c390b720152b2aef8b91fb7f1eaf0a9d50d2f27abd0e85ee6b1d9a69d7e2607"},
 				// An allocator that never frees: see _overlay/gen.go.
 				{"src/runtime/malloc.go", "_overlay/runtime_malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
+				// A word in one load or store, which the compiler does a
+				// byte at a time on riscv64.
+				{"src/encoding/binary/binary.go", "_overlay/encoding_binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
+				{"src/internal/byteorder/byteorder.go", "_overlay/internal_byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
 			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
 			// which ZisK decodes. ZISK_FLOAT=soft makes the libc's context
