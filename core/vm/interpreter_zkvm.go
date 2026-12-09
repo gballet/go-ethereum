@@ -194,7 +194,8 @@ mainLoop:
 					// back to one after every operation.
 					n := uintptr(op) - uintptr(DUP1) + 1
 					depth := n * wordBytes
-					if uintptr(top)-uintptr(lo) < depth {
+					have := uintptr(top) - uintptr(lo)
+					if have < depth {
 						exit, need = exitUnderflow, int(n)
 						break mainLoop
 					}
@@ -207,7 +208,9 @@ mainLoop:
 						break mainLoop
 					}
 					gas -= GasFastestStep
-					src, dst := (*uint256.Int)(unsafe.Add(top, -int(depth))), (*uint256.Int)(top)
+					// The item from the bottom of the stack: its distance from
+					// there is what has just been compared.
+					src, dst := (*uint256.Int)(unsafe.Add(lo, have-depth)), (*uint256.Int)(top)
 					if copiesItems {
 						*dst = *src
 					} else {
@@ -220,7 +223,8 @@ mainLoop:
 				case op <= SWAP16:
 					n := uintptr(op) - uintptr(SWAP1) + 2
 					depth := n * wordBytes
-					if uintptr(top)-uintptr(lo) < depth {
+					have := uintptr(top) - uintptr(lo)
+					if have < depth {
 						exit, need = exitUnderflow, int(n)
 						break mainLoop
 					}
@@ -229,7 +233,7 @@ mainLoop:
 						break mainLoop
 					}
 					gas -= GasFastestStep
-					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -int(depth)))
+					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(lo, have-depth))
 					if copiesItems {
 						*a, *b = *b, *a
 					} else {
