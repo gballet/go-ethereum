@@ -57,6 +57,7 @@ var files = []struct {
 	{"blsG2Add", 0x0d, false}, {"blsG2Mul", 0x0e, false}, {"blsG2MultiExp", 0x0e, false},
 	{"blsPairing", 0x0f, false}, {"blsMapG1", 0x10, false}, {"blsMapG2", 0x11, false},
 	{"pointEvaluation", 0x0a, false}, {"ecRecover", 0x01, false}, {"blake2F", 0x09, false},
+	{"modexp", 0x05, false}, {"modexp_eip2565", 0x05, false}, {"modexp_eip7883", 0x05, false},
 	{"fail-blsG1Add", 0x0b, true}, {"fail-blsG1Mul", 0x0c, true}, {"fail-blsG1MultiExp", 0x0c, true},
 	{"fail-blsG2Add", 0x0d, true}, {"fail-blsG2Mul", 0x0e, true}, {"fail-blsG2MultiExp", 0x0e, true},
 	{"fail-blsPairing", 0x0f, true}, {"fail-blsMapG1", 0x10, true}, {"fail-blsMapG2", 0x11, true},
