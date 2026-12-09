@@ -374,7 +374,7 @@ mainLoop:
 			}
 			top = unsafe.Add(top, -wordBytes)
 			dest := (*uint256.Int)(top)
-			if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= codeLen || OpCode(code[dest[0]]) != JUMPDEST || !contract.analysis.codeSegment(dest[0]) {
+			if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= codeLen || !contract.analysis.jumpdest(dest[0]) {
 				exit = exitInvalidJump
 				break mainLoop
 			}
@@ -404,7 +404,7 @@ mainLoop:
 				pc++
 				continue
 			}
-			if q[5]|q[6]|q[7] != 0 || q[4] >= codeLen || OpCode(code[q[4]]) != JUMPDEST || !contract.analysis.codeSegment(q[4]) {
+			if q[5]|q[6]|q[7] != 0 || q[4] >= codeLen || !contract.analysis.jumpdest(q[4]) {
 				exit = exitInvalidJump
 				break mainLoop
 			}
@@ -764,7 +764,7 @@ mainLoop:
 			// come back to the opcode.
 			stack.size, stack.inner.top = sp, stack.bottom+sp
 			*at = pc
-			contract.isCode(0)
+			contract.isJumpdest(0)
 
 		case slowArith:
 			// The arithmetic that uint256 does in a function of its own,
