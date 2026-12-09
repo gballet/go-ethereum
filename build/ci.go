@@ -91,6 +91,7 @@ var (
 		Toolexec string   // go build -toolexec program, relative to cmd/keeper
 		Flags    []string // additional go build flags
 		Zig      bool     // whether the build uses zig, passed in $ZIG
+		Compiler string   // program that builds the Go compiler of the build, passed in $ZISK_COMPILE; relative to cmd/keeper
 		// Files of the Go tree to build with a replacement (go build -overlay).
 		Overlay []overlayFile
 		Env     map[string]string
@@ -163,6 +164,9 @@ var (
 			GOARCH:   "riscv64",
 			Tags:     "zisk,zkvm",
 			Toolexec: "zisk/toolexec.sh",
+			// The riscv64 compiler copies an address or a hash a byte at a
+			// time, as an unaligned load may trap. Not on ZisK.
+			Compiler: "zisk/gocompile.sh",
 			// ZisK does not decode compressed instructions by default, and Go
 			// emits them since 1.26. Nor does it decode floating-point ones
 			// without its float library: the compiler calls the runtime's
@@ -449,6 +453,17 @@ func doInstallKeeper(cmdline []string) {
 				zig = downloadZig(*cachedir)
 			}
 			gobuild.Env = append(gobuild.Env, "ZIG="+zig)
+		}
+		if target.Compiler != "" {
+			// The compiler is built by the toolchain of the build, for the host.
+			cmd := exec.Command(filepath.Join(gobuild.Dir, target.Compiler))
+			cmd.Env = append(os.Environ(), "GO="+gobuild.Path)
+			cmd.Stderr = os.Stderr
+			compiler, err := cmd.Output()
+			if err != nil {
+				log.Fatalf("%s: %v", target.Compiler, err)
+			}
+			gobuild.Env = append(gobuild.Env, "ZISK_COMPILE="+strings.TrimSpace(string(compiler)))
 		}
 		var overlay string
 		if len(target.Overlay) > 0 {

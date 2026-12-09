@@ -30,7 +30,7 @@ From `cmd/keeper` (Go 1.27.4, the release `build/checksums.txt` pins):
     done
     printf '}}'
 } > /tmp/keeper-zisk-overlay.json
-ZISK_FLOAT=soft GOEXPERIMENT=nosizespecializedmalloc \
+ZISK_COMPILE=$(zisk/gocompile.sh) ZISK_FLOAT=soft GOEXPERIMENT=nosizespecializedmalloc \
 GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk,zkvm \
     -gcflags=all=-d=compressinstructions=0,softfloat -asmflags=all=-d=compressinstructions=0 \
     -overlay /tmp/keeper-zisk-overlay.json \
@@ -46,6 +46,7 @@ Three settings are there for the step count only, and the build works without an
   - `runtime/memmove_riscv64.s` with `memmove_riscv64.s`, which is ZisK's instruction for copying memory: 8.4%, 149,423 steps. The runtime's own copies a word per instruction, and a byte when the source and the destination are not aligned alike.
   - `internal/bytealg/equal_riscv64.s` and `internal/runtime/maps/runtime_alg.go` with the files of `../_overlay`: `memequal` and the hash of a byte key read words whatever the alignment, where the runtime's read bytes (an address, which is 20 bytes, is compared a byte at a time). Together 3.7%, 34,542 steps. They are to this target what `../_overlay/gen.go` sets up for the wasm one.
 - `encoding/binary/binary.go` and `internal/byteorder/byteorder.go` with `../_overlay/encoding_binary.go` and `../_overlay/internal_byteorder.go`: a 16, 32 or 64-bit word is read with one load and written with one store. The riscv64 compiler assumes that an unaligned load traps, and takes a word from a byte slice a byte at a time, 22 instructions for 64 bits; ZisK loads an unaligned word like any other. 2% of the steps of 10 mainnet blocks, where the compiler is the release's.
+- `ZISK_COMPILE=$(zisk/gocompile.sh)` compiles with a Go compiler that `gocompile.sh` builds from the sources of the toolchain in use, with two changes to the riscv64 back end. The release's assumes that an unaligned load traps. A value whose type is an array of bytes (an address, a hash) is aligned to one byte: the compiler copies and zeroes it a byte at a time, 76 instructions for a hash where four loads and four stores do, and one instruction in four that the keeper executed was a load or a store of one byte. The changes are that the rules for moving and zeroing memory take any type to be aligned to a word, and that the compiler may load an unaligned word, as it does for amd64 and arm64, which also lets it turn the loads of the bytes of a word into one load. ZisK loads a word from any address. 22% of the steps of a mainnet block. `toolexec.sh` runs that compiler in place of the release's, and the release's when the variable is not set. The script takes 12 seconds the first time and keeps the compiler in the build cache; it refuses the sources of another release than Go 1.27.4.
 - `runtime/malloc.go` with `../_overlay/runtime_malloc.go`, and `GOEXPERIMENT=nosizespecializedmalloc` with it: an allocator that never frees, for a program whose collector is off. See [the keeper's README](../README.md) and `../_overlay/gen.go`.
 - `ZISK_LIBC` selects the libc, at link time. `fast`, the default, is `libc_fast.c`. `guarded` is `libc.c`, which adds the guard pages described below: filling and checking them is 100,547 steps of every run.
 
