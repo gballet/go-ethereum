@@ -30,8 +30,9 @@ import (
 // machine made for it, where the same arithmetic in instructions is hundreds
 // of rows of the main one: a MULMOD of full words is 1,300 instructions in
 // uint256 and 30 here, a DIV 450 and 40, and a MODEXP of 256-bit operands
-// 340,000 and 1,200. The results are those of the EVM in every case, a zero
-// divisor or modulus included.
+// 340,000 and 1,200. An ADDMOD, which is that machine's a*1+b, is 170 with
+// its opcode in uint256 and 70 here. The results are those of the EVM in
+// every case, a zero divisor or modulus included.
 
 // le is x as ZisK takes a word: four limbs, least significant first, which
 // is what a uint256.Int is.
@@ -54,6 +55,11 @@ func wordMod(z, x, y *uint256.Int) {
 		return
 	}
 	*le(z) = zkvm.U256LEMod(le(x), le(y))
+}
+
+// wordAddMod sets z to (x + y) % m, as ADDMOD does.
+func wordAddMod(z, x, y, m *uint256.Int) {
+	*le(z) = zkvm.U256LEAddMod(le(x), le(y), le(m))
 }
 
 // wordMulMod sets z to x * y % m, as MULMOD does.

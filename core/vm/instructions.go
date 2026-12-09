@@ -172,7 +172,7 @@ func opByte(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opAddmod(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	x, y, z := scope.Stack.pop2Peek1()
-	z.AddMod(x, y, z)
+	wordAddMod(z, x, y, z)
 	return nil, nil
 }
 
