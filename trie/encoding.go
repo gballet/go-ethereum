@@ -16,6 +16,11 @@
 
 package trie
 
+import (
+	"encoding/binary"
+	"math/bits"
+)
+
 // Trie keys are dealt with in three distinct encodings:
 //
 // KEYBYTES encoding contains the actual key and nothing else. This encoding is the
@@ -96,10 +101,7 @@ func compactToHex(compact []byte) []byte {
 func keybytesToHex(str []byte) []byte {
 	l := len(str)*2 + 1
 	var nibbles = make([]byte, l)
-	for i, b := range str {
-		nibbles[i*2] = b / 16
-		nibbles[i*2+1] = b % 16
-	}
+	writeNibbles(nibbles, str)
 	nibbles[l-1] = 16
 	return nibbles
 }
@@ -109,11 +111,42 @@ func keybytesToHex(str []byte) []byte {
 // OBS! The dst slice must be at least 2x as large as the key
 func writeHexKey(dst []byte, key []byte) []byte {
 	_ = dst[2*len(key)-1]
-	for i, b := range key {
-		dst[i*2] = b / 16
-		dst[i*2+1] = b % 16
-	}
+	writeNibbles(dst, key)
 	return dst[:2*len(key)]
+}
+
+// writeNibbles writes the two nibbles of every byte of key to dst, which is
+// twice as long or longer.
+//
+// It takes eight bytes at a time for as long as there are eight, and four at
+// a time after that: four bytes are spread to every other byte of a word, and
+// their two halves to the bytes they go to, in a dozen operations where a
+// byte at a time is as many for each. A trie's key is 32 bytes, turned into
+// nibbles for every read and every write of the state.
+func writeNibbles(dst, key []byte) {
+	i := 0
+	for ; i+8 <= len(key); i += 8 {
+		x := binary.LittleEndian.Uint64(key[i:])
+		binary.LittleEndian.PutUint64(dst[2*i:], nibblesOf(uint32(x)))
+		binary.LittleEndian.PutUint64(dst[2*i+8:], nibblesOf(uint32(x>>32)))
+	}
+	for ; i+4 <= len(key); i += 4 {
+		binary.LittleEndian.PutUint64(dst[2*i:], nibblesOf(binary.LittleEndian.Uint32(key[i:])))
+	}
+	for ; i < len(key); i++ {
+		dst[i*2] = key[i] / 16
+		dst[i*2+1] = key[i] % 16
+	}
+}
+
+// nibblesOf returns the eight nibbles of four bytes, each in a byte, in the
+// order of the bytes: the first byte of key is the lowest of both words.
+func nibblesOf(key uint32) uint64 {
+	const low = 0x000f000f000f000f
+	x := uint64(key)
+	x = (x | x<<16) & 0x0000ffff0000ffff
+	x = (x | x<<8) & 0x00ff00ff00ff00ff
+	return (x>>4)&low | (x&low)<<8
 }
 
 // hexToKeybytes turns hex nibbles into key bytes.
@@ -131,7 +164,20 @@ func hexToKeybytes(hex []byte) []byte {
 }
 
 func decodeNibbles(nibbles []byte, bytes []byte) {
-	for bi, ni := 0, 0; ni < len(nibbles); bi, ni = bi+1, ni+2 {
+	// Eight nibbles at a time into four bytes, writeNibbles the other way
+	// round, as long as they are nibbles: a byte of 16 or more is left to the
+	// loop below, which does with it what it always did.
+	bi, ni := 0, 0
+	for ; ni+8 <= len(nibbles); bi, ni = bi+4, ni+8 {
+		x := binary.LittleEndian.Uint64(nibbles[ni:])
+		if x&0xf0f0f0f0f0f0f0f0 != 0 {
+			break
+		}
+		x = (x<<4 | x>>8) & 0x00ff00ff00ff00ff
+		x = (x | x>>8) & 0x0000ffff0000ffff
+		binary.LittleEndian.PutUint32(bytes[bi:], uint32(x|x>>16))
+	}
+	for ; ni < len(nibbles); bi, ni = bi+1, ni+2 {
 		bytes[bi] = nibbles[ni]<<4 | nibbles[ni+1]
 	}
 }
@@ -141,6 +187,13 @@ func prefixLen(a, b []byte) int {
 	var i, length = 0, len(a)
 	if len(b) < length {
 		length = len(b)
+	}
+	// Eight bytes at a time: the first that differs is the lowest bit set of
+	// the two words' difference.
+	for ; i+8 <= length; i += 8 {
+		if x := binary.LittleEndian.Uint64(a[i:]) ^ binary.LittleEndian.Uint64(b[i:]); x != 0 {
+			return i + bits.TrailingZeros64(x)/8
+		}
 	}
 	for ; i < length; i++ {
 		if a[i] != b[i] {
