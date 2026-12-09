@@ -129,630 +129,653 @@ mainLoop:
 		}
 		op := OpCode(code[pc])
 		slow := slowTable
-		switch op {
-		case PUSH1:
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = 0, 0, 0, 0
-			if pc+1 < codeLen {
-				w[0] = uint64(code[pc+1])
-			}
-			top = unsafe.Add(top, wordBytes)
-			pc += 2
-			continue
-
-		case PUSH2:
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = 0, 0, 0, 0
-			if pc+2 < codeLen {
-				w[0] = uint64(code[pc+1])<<8 | uint64(code[pc+2])
-			} else if pc+1 < codeLen {
-				w[0] = uint64(code[pc+1]) << 8
-			}
-			top = unsafe.Add(top, wordBytes)
-			pc += 3
-			continue
-
-		case PUSH3, PUSH4, PUSH5, PUSH6, PUSH7, PUSH8:
-			// The data are the low bytes of the 8 that end with them, as
-			// long as the code has that many before their end and all of
-			// them: at either end of the code the handler sorts it out.
-			n := uint64(op-PUSH1) + 1
-			end := pc + 1 + n
-			if end > codeLen || end < 8 {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0] = be64(unsafe.Pointer(&code[end-8])) & (1<<(8*n) - 1)
-			w[1], w[2], w[3] = 0, 0, 0
-			top = unsafe.Add(top, wordBytes)
-			pc = end
-			continue
-
-		case PUSH20:
-			end := pc + 21
-			if end > codeLen || end < 24 {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0] = be64(unsafe.Pointer(&code[end-8]))
-			w[1] = be64(unsafe.Pointer(&code[end-16]))
-			w[2] = be64(unsafe.Pointer(&code[end-24])) & 0xffffffff
-			w[3] = 0
-			top = unsafe.Add(top, wordBytes)
-			pc = end
-			continue
-
-		case PUSH32:
-			end := pc + 33
-			if end > codeLen {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0] = be64(unsafe.Pointer(&code[end-8]))
-			w[1] = be64(unsafe.Pointer(&code[end-16]))
-			w[2] = be64(unsafe.Pointer(&code[end-24]))
-			w[3] = be64(unsafe.Pointer(&code[end-32]))
-			top = unsafe.Add(top, wordBytes)
-			pc = end
-			continue
-
-		case PUSH9, PUSH10, PUSH11, PUSH12, PUSH13, PUSH14, PUSH15, PUSH16, PUSH17, PUSH18, PUSH19,
-			PUSH21, PUSH22, PUSH23, PUSH24, PUSH25, PUSH26, PUSH27, PUSH28, PUSH29, PUSH30, PUSH31:
-			// As for the short ones, with the 32 bytes that end with the data.
-			n := uint64(op-PUSH1) + 1
-			end := pc + 1 + n
-			if end > codeLen || end < 32 {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(top)
-			w[0] = be64(unsafe.Pointer(&code[end-8]))
-			w[1] = be64(unsafe.Pointer(&code[end-16]))
-			w[2] = be64(unsafe.Pointer(&code[end-24]))
-			w[3] = be64(unsafe.Pointer(&code[end-32]))
+		// The opcodes are told apart by comparisons, and a switch over all of
+		// them makes six for each, whichever it is: there is no jump through a
+		// table in wasm, in riscv64 or in ZisK's own instruction set. So the
+		// ranges that contracts execute most come first. Of 100 opcodes executed
+		// on mainnet, 51 are a PUSH, a DUP or a SWAP (PUSH1 and PUSH2 are 21,
+		// the DUPs 17, the SWAPs 10) and 28 are from POP to PUSH0, the jumps
+		// among them: a DUP is three comparisons from here, PUSH1 three, a jump
+		// five.
+		switch {
+		case op >= PUSH1:
 			switch {
-			case n <= 16:
-				w[1] &= 1<<(8*(n-8)) - 1
-				w[2], w[3] = 0, 0
-			case n <= 24:
-				w[2] &= 1<<(8*(n-16)) - 1
-				w[3] = 0
+			case op >= DUP1:
+				switch {
+				case op <= DUP16:
+					n := uintptr(op-DUP1) + 1
+					if uintptr(top)-uintptr(lo) < n*wordBytes {
+						exit, need = exitUnderflow, int(n)
+						break mainLoop
+					}
+					if top == hi {
+						exit = exitOverflow
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					src, dst := (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes))), (*uint256.Int)(top)
+					dst[0], dst[1], dst[2], dst[3] = src[0], src[1], src[2], src[3]
+					top = unsafe.Add(top, wordBytes)
+					pc++
+					continue
+
+				case op <= SWAP16:
+					n := uintptr(op-SWAP1) + 2
+					if uintptr(top)-uintptr(lo) < n*wordBytes {
+						exit, need = exitUnderflow, int(n)
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes)))
+					a0, a1, a2, a3 := a[0], a[1], a[2], a[3]
+					a[0], a[1], a[2], a[3] = b[0], b[1], b[2], b[3]
+					b[0], b[1], b[2], b[3] = a0, a1, a2, a3
+					pc++
+					continue
+				}
+
+			case op == PUSH1:
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
+				if pc+1 < codeLen {
+					w[0] = uint64(code[pc+1])
+				}
+				top = unsafe.Add(top, wordBytes)
+				pc += 2
+				continue
+
+			case op == PUSH2:
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
+				if pc+2 < codeLen {
+					w[0] = uint64(code[pc+1])<<8 | uint64(code[pc+2])
+				} else if pc+1 < codeLen {
+					w[0] = uint64(code[pc+1]) << 8
+				}
+				top = unsafe.Add(top, wordBytes)
+				pc += 3
+				continue
+
 			default:
-				w[3] &= 1<<(8*(n-24)) - 1
-			}
-			top = unsafe.Add(top, wordBytes)
-			pc = end
-			continue
+				switch op {
+				case PUSH3, PUSH4, PUSH5, PUSH6, PUSH7, PUSH8:
+					// The data are the low bytes of the 8 that end with them, as
+					// long as the code has that many before their end and all of
+					// them: at either end of the code the handler sorts it out.
+					n := uint64(op-PUSH1) + 1
+					end := pc + 1 + n
+					if end > codeLen || end < 8 {
+						break
+					}
+					if top == hi {
+						exit = exitOverflow
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					w := (*uint256.Int)(top)
+					w[0] = be64(unsafe.Pointer(&code[end-8])) & (1<<(8*n) - 1)
+					w[1], w[2], w[3] = 0, 0, 0
+					top = unsafe.Add(top, wordBytes)
+					pc = end
+					continue
 
-		case PUSH0:
-			if !evm.chainRules.IsShanghai {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasQuickStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasQuickStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = 0, 0, 0, 0
-			top = unsafe.Add(top, wordBytes)
-			pc++
-			continue
+				case PUSH20:
+					end := pc + 21
+					if end > codeLen || end < 24 {
+						break
+					}
+					if top == hi {
+						exit = exitOverflow
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					w := (*uint256.Int)(top)
+					w[0] = be64(unsafe.Pointer(&code[end-8]))
+					w[1] = be64(unsafe.Pointer(&code[end-16]))
+					w[2] = be64(unsafe.Pointer(&code[end-24])) & 0xffffffff
+					w[3] = 0
+					top = unsafe.Add(top, wordBytes)
+					pc = end
+					continue
 
-		case DUP1, DUP2, DUP3, DUP4, DUP5, DUP6, DUP7, DUP8, DUP9, DUP10, DUP11, DUP12, DUP13, DUP14, DUP15, DUP16:
-			n := uintptr(op-DUP1) + 1
-			if uintptr(top)-uintptr(lo) < n*wordBytes {
-				exit, need = exitUnderflow, int(n)
-				break mainLoop
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			src, dst := (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes))), (*uint256.Int)(top)
-			dst[0], dst[1], dst[2], dst[3] = src[0], src[1], src[2], src[3]
-			top = unsafe.Add(top, wordBytes)
-			pc++
-			continue
+				case PUSH32:
+					end := pc + 33
+					if end > codeLen {
+						break
+					}
+					if top == hi {
+						exit = exitOverflow
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					w := (*uint256.Int)(top)
+					w[0] = be64(unsafe.Pointer(&code[end-8]))
+					w[1] = be64(unsafe.Pointer(&code[end-16]))
+					w[2] = be64(unsafe.Pointer(&code[end-24]))
+					w[3] = be64(unsafe.Pointer(&code[end-32]))
+					top = unsafe.Add(top, wordBytes)
+					pc = end
+					continue
 
-		case SWAP1, SWAP2, SWAP3, SWAP4, SWAP5, SWAP6, SWAP7, SWAP8, SWAP9, SWAP10, SWAP11, SWAP12, SWAP13, SWAP14, SWAP15, SWAP16:
-			n := uintptr(op-SWAP1) + 2
-			if uintptr(top)-uintptr(lo) < n*wordBytes {
-				exit, need = exitUnderflow, int(n)
-				break mainLoop
+				case PUSH9, PUSH10, PUSH11, PUSH12, PUSH13, PUSH14, PUSH15, PUSH16, PUSH17, PUSH18, PUSH19,
+					PUSH21, PUSH22, PUSH23, PUSH24, PUSH25, PUSH26, PUSH27, PUSH28, PUSH29, PUSH30, PUSH31:
+					// As for the short ones, with the 32 bytes that end with the data.
+					n := uint64(op-PUSH1) + 1
+					end := pc + 1 + n
+					if end > codeLen || end < 32 {
+						break
+					}
+					if top == hi {
+						exit = exitOverflow
+						break mainLoop
+					}
+					if gas < GasFastestStep {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= GasFastestStep
+					w := (*uint256.Int)(top)
+					w[0] = be64(unsafe.Pointer(&code[end-8]))
+					w[1] = be64(unsafe.Pointer(&code[end-16]))
+					w[2] = be64(unsafe.Pointer(&code[end-24]))
+					w[3] = be64(unsafe.Pointer(&code[end-32]))
+					switch {
+					case n <= 16:
+						w[1] &= 1<<(8*(n-8)) - 1
+						w[2], w[3] = 0, 0
+					case n <= 24:
+						w[2] &= 1<<(8*(n-16)) - 1
+						w[3] = 0
+					default:
+						w[3] &= 1<<(8*(n-24)) - 1
+					}
+					top = unsafe.Add(top, wordBytes)
+					pc = end
+					continue
+				}
 			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -int(n*wordBytes)))
-			a0, a1, a2, a3 := a[0], a[1], a[2], a[3]
-			a[0], a[1], a[2], a[3] = b[0], b[1], b[2], b[3]
-			b[0], b[1], b[2], b[3] = a0, a1, a2, a3
-			pc++
-			continue
 
-		case POP:
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
-			}
-			if gas < GasQuickStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasQuickStep
-			top = unsafe.Add(top, -wordBytes)
-			pc++
-			continue
+		case op >= POP:
+			switch op {
+			case PUSH0:
+				if !evm.chainRules.IsShanghai {
+					break
+				}
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = 0, 0, 0, 0
+				top = unsafe.Add(top, wordBytes)
+				pc++
+				continue
 
-		case JUMPDEST:
-			if gas < params.JumpdestGas {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= params.JumpdestGas
-			pc++
-			continue
+			case POP:
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				top = unsafe.Add(top, -wordBytes)
+				pc++
+				continue
 
-		case JUMP:
-			if contract.analysis == nil {
-				slow = slowAnalyse
-				break
-			}
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
-			}
-			if gas < GasMidStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasMidStep
-			if evm.abort.Load() {
-				break mainLoop
-			}
-			top = unsafe.Add(top, -wordBytes)
-			dest := (*uint256.Int)(top)
-			if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= codeLen || !contract.analysis.jumpdest(dest[0]) {
-				exit = exitInvalidJump
-				break mainLoop
-			}
-			pc = dest[0]
-			continue
+			case JUMPDEST:
+				if gas < params.JumpdestGas {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= params.JumpdestGas
+				pc++
+				continue
 
-		case JUMPI:
-			if contract.analysis == nil {
-				slow = slowAnalyse
-				break
-			}
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasSlowStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasSlowStep
-			if evm.abort.Load() {
-				break mainLoop
-			}
-			top = unsafe.Add(top, -2*wordBytes)
-			q := (*[8]uint64)(top) // the condition, then the destination
-			if q[0]|q[1]|q[2]|q[3] == 0 {
+			case JUMP:
+				if contract.analysis == nil {
+					slow = slowAnalyse
+					break
+				}
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				if gas < GasMidStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasMidStep
+				if evm.abort.Load() {
+					break mainLoop
+				}
+				top = unsafe.Add(top, -wordBytes)
+				dest := (*uint256.Int)(top)
+				if dest[1]|dest[2]|dest[3] != 0 || dest[0] >= codeLen || !contract.analysis.jumpdest(dest[0]) {
+					exit = exitInvalidJump
+					break mainLoop
+				}
+				pc = dest[0]
+				continue
+
+			case JUMPI:
+				if contract.analysis == nil {
+					slow = slowAnalyse
+					break
+				}
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasSlowStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasSlowStep
+				if evm.abort.Load() {
+					break mainLoop
+				}
+				top = unsafe.Add(top, -2*wordBytes)
+				q := (*[8]uint64)(top) // the condition, then the destination
+				if q[0]|q[1]|q[2]|q[3] == 0 {
+					pc++
+					continue
+				}
+				if q[5]|q[6]|q[7] != 0 || q[4] >= codeLen || !contract.analysis.jumpdest(q[4]) {
+					exit = exitInvalidJump
+					break mainLoop
+				}
+				pc = q[4]
+				continue
+
+			case MLOAD:
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				// Within the memory there is: no expansion to pay for.
+				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
+				store := mem.store
+				if w[1]|w[2]|w[3] != 0 || w[0] > uint64(len(store)) || uint64(len(store))-w[0] < 32 {
+					break
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				b := unsafe.Pointer(&store[w[0]])
+				w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
+				pc++
+				continue
+
+			case MSTORE:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
+				store := mem.store
+				if q[5]|q[6]|q[7] != 0 || q[4] > uint64(len(store)) || uint64(len(store))-q[4] < 32 {
+					break
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				b := unsafe.Pointer(&store[q[4]])
+				putBE64(b, q[3])
+				putBE64(unsafe.Add(b, 8), q[2])
+				putBE64(unsafe.Add(b, 16), q[1])
+				putBE64(unsafe.Add(b, 24), q[0])
+				top = unsafe.Add(top, -2*wordBytes)
+				pc++
+				continue
+
+			case GAS:
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = gas, 0, 0, 0
+				top = unsafe.Add(top, wordBytes)
 				pc++
 				continue
 			}
-			if q[5]|q[6]|q[7] != 0 || q[4] >= codeLen || !contract.analysis.jumpdest(q[4]) {
-				exit = exitInvalidJump
-				break mainLoop
-			}
-			pc = q[4]
-			continue
 
-		case ADD:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			var c uint64
-			q[0], c = bits.Add64(q[4], q[0], 0)
-			q[1], c = bits.Add64(q[5], q[1], c)
-			q[2], c = bits.Add64(q[6], q[2], c)
-			q[3], _ = bits.Add64(q[7], q[3], c)
-			pc++
-			continue
+		default:
+			switch op {
+			case ADD:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				var c uint64
+				q[0], c = bits.Add64(q[4], q[0], 0)
+				q[1], c = bits.Add64(q[5], q[1], c)
+				q[2], c = bits.Add64(q[6], q[2], c)
+				q[3], _ = bits.Add64(q[7], q[3], c)
+				pc++
+				continue
 
-		case SUB:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			var c uint64
-			q[0], c = bits.Sub64(q[4], q[0], 0)
-			q[1], c = bits.Sub64(q[5], q[1], c)
-			q[2], c = bits.Sub64(q[6], q[2], c)
-			q[3], _ = bits.Sub64(q[7], q[3], c)
-			pc++
-			continue
+			case SUB:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				var c uint64
+				q[0], c = bits.Sub64(q[4], q[0], 0)
+				q[1], c = bits.Sub64(q[5], q[1], c)
+				q[2], c = bits.Sub64(q[6], q[2], c)
+				q[3], _ = bits.Sub64(q[7], q[3], c)
+				pc++
+				continue
 
-		case LT:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			// The borrow of top - second.
-			_, c := bits.Sub64(q[4], q[0], 0)
-			_, c = bits.Sub64(q[5], q[1], c)
-			_, c = bits.Sub64(q[6], q[2], c)
-			_, c = bits.Sub64(q[7], q[3], c)
-			q[0], q[1], q[2], q[3] = c, 0, 0, 0
-			pc++
-			continue
+			case LT:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				// The borrow of top - second.
+				_, c := bits.Sub64(q[4], q[0], 0)
+				_, c = bits.Sub64(q[5], q[1], c)
+				_, c = bits.Sub64(q[6], q[2], c)
+				_, c = bits.Sub64(q[7], q[3], c)
+				q[0], q[1], q[2], q[3] = c, 0, 0, 0
+				pc++
+				continue
 
-		case GT:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			// The borrow of second - top.
-			_, c := bits.Sub64(q[0], q[4], 0)
-			_, c = bits.Sub64(q[1], q[5], c)
-			_, c = bits.Sub64(q[2], q[6], c)
-			_, c = bits.Sub64(q[3], q[7], c)
-			q[0], q[1], q[2], q[3] = c, 0, 0, 0
-			pc++
-			continue
+			case GT:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				// The borrow of second - top.
+				_, c := bits.Sub64(q[0], q[4], 0)
+				_, c = bits.Sub64(q[1], q[5], c)
+				_, c = bits.Sub64(q[2], q[6], c)
+				_, c = bits.Sub64(q[3], q[7], c)
+				q[0], q[1], q[2], q[3] = c, 0, 0, 0
+				pc++
+				continue
 
-		case EQ:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			var eq uint64
-			if (q[0]^q[4])|(q[1]^q[5])|(q[2]^q[6])|(q[3]^q[7]) == 0 {
-				eq = 1
-			}
-			q[0], q[1], q[2], q[3] = eq, 0, 0, 0
-			pc++
-			continue
+			case EQ:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				var eq uint64
+				if (q[0]^q[4])|(q[1]^q[5])|(q[2]^q[6])|(q[3]^q[7]) == 0 {
+					eq = 1
+				}
+				q[0], q[1], q[2], q[3] = eq, 0, 0, 0
+				pc++
+				continue
 
-		case AND:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			q[0], q[1], q[2], q[3] = q[0]&q[4], q[1]&q[5], q[2]&q[6], q[3]&q[7]
-			pc++
-			continue
+			case AND:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				q[0], q[1], q[2], q[3] = q[0]&q[4], q[1]&q[5], q[2]&q[6], q[3]&q[7]
+				pc++
+				continue
 
-		case OR:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			q[0], q[1], q[2], q[3] = q[0]|q[4], q[1]|q[5], q[2]|q[6], q[3]|q[7]
-			pc++
-			continue
+			case OR:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				q[0], q[1], q[2], q[3] = q[0]|q[4], q[1]|q[5], q[2]|q[6], q[3]|q[7]
+				pc++
+				continue
 
-		case XOR:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			top = unsafe.Add(top, -wordBytes)
-			q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
-			q[0], q[1], q[2], q[3] = q[0]^q[4], q[1]^q[5], q[2]^q[6], q[3]^q[7]
-			pc++
-			continue
+			case XOR:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				q[0], q[1], q[2], q[3] = q[0]^q[4], q[1]^q[5], q[2]^q[6], q[3]^q[7]
+				pc++
+				continue
 
-		case MUL, DIV, SDIV, MOD, SMOD, SIGNEXTEND:
-			// These and the next two call into uint256: see below.
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastStep
-			slow = slowArith
+			case MUL, DIV, SDIV, MOD, SMOD, SIGNEXTEND:
+				// These and the next two call into uint256: see below.
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastStep
+				slow = slowArith
 
-		case SLT, SGT, BYTE:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			slow = slowArith
+			case SLT, SGT, BYTE:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				slow = slowArith
 
-		case SHL, SHR, SAR:
-			if !evm.chainRules.IsConstantinople {
-				break
-			}
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			slow = slowArith
+			case SHL, SHR, SAR:
+				if !evm.chainRules.IsConstantinople {
+					break
+				}
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				slow = slowArith
 
-		case ISZERO:
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
-			var zero uint64
-			if w[0]|w[1]|w[2]|w[3] == 0 {
-				zero = 1
-			}
-			w[0], w[1], w[2], w[3] = zero, 0, 0, 0
-			pc++
-			continue
+			case ISZERO:
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
+				var zero uint64
+				if w[0]|w[1]|w[2]|w[3] == 0 {
+					zero = 1
+				}
+				w[0], w[1], w[2], w[3] = zero, 0, 0, 0
+				pc++
+				continue
 
-		case NOT:
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
-			w[0], w[1], w[2], w[3] = ^w[0], ^w[1], ^w[2], ^w[3]
-			pc++
-			continue
+			case NOT:
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
+				w[0], w[1], w[2], w[3] = ^w[0], ^w[1], ^w[2], ^w[3]
+				pc++
+				continue
 
-		case MLOAD:
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
-			}
-			// Within the memory there is: no expansion to pay for.
-			w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
-			store := mem.store
-			if w[1]|w[2]|w[3] != 0 || w[0] > uint64(len(store)) || uint64(len(store))-w[0] < 32 {
-				break
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			b := unsafe.Pointer(&store[w[0]])
-			w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
-			pc++
-			continue
+			case CALLDATALOAD:
+				if top == lo {
+					exit, need = exitUnderflow, 1
+					break mainLoop
+				}
+				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
+				input := contract.Input
+				if w[1]|w[2]|w[3] != 0 || w[0] > uint64(len(input)) || uint64(len(input))-w[0] < 32 {
+					break // short of 32 bytes: the handler pads
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				b := unsafe.Pointer(&input[w[0]])
+				w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
+				pc++
+				continue
 
-		case MSTORE:
-			if uintptr(top)-uintptr(lo) < 2*wordBytes {
-				exit, need = exitUnderflow, 2
-				break mainLoop
-			}
-			q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
-			store := mem.store
-			if q[5]|q[6]|q[7] != 0 || q[4] > uint64(len(store)) || uint64(len(store))-q[4] < 32 {
-				break
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			b := unsafe.Pointer(&store[q[4]])
-			putBE64(b, q[3])
-			putBE64(unsafe.Add(b, 8), q[2])
-			putBE64(unsafe.Add(b, 16), q[1])
-			putBE64(unsafe.Add(b, 24), q[0])
-			top = unsafe.Add(top, -2*wordBytes)
-			pc++
-			continue
+			case RETURNDATASIZE:
+				if !evm.chainRules.IsByzantium {
+					break
+				}
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = uint64(len(evm.returnData)), 0, 0, 0
+				top = unsafe.Add(top, wordBytes)
+				pc++
+				continue
 
-		case CALLDATALOAD:
-			if top == lo {
-				exit, need = exitUnderflow, 1
-				break mainLoop
+			case CALLDATASIZE:
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				w := (*uint256.Int)(top)
+				w[0], w[1], w[2], w[3] = uint64(len(contract.Input)), 0, 0, 0
+				top = unsafe.Add(top, wordBytes)
+				pc++
+				continue
 			}
-			w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
-			input := contract.Input
-			if w[1]|w[2]|w[3] != 0 || w[0] > uint64(len(input)) || uint64(len(input))-w[0] < 32 {
-				break // short of 32 bytes: the handler pads
-			}
-			if gas < GasFastestStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasFastestStep
-			b := unsafe.Pointer(&input[w[0]])
-			w[0], w[1], w[2], w[3] = be64(unsafe.Add(b, 24)), be64(unsafe.Add(b, 16)), be64(unsafe.Add(b, 8)), be64(b)
-			pc++
-			continue
-
-		case GAS:
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasQuickStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasQuickStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = gas, 0, 0, 0
-			top = unsafe.Add(top, wordBytes)
-			pc++
-			continue
-
-		case RETURNDATASIZE:
-			if !evm.chainRules.IsByzantium {
-				break
-			}
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasQuickStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasQuickStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = uint64(len(evm.returnData)), 0, 0, 0
-			top = unsafe.Add(top, wordBytes)
-			pc++
-			continue
-
-		case CALLDATASIZE:
-			if top == hi {
-				exit = exitOverflow
-				break mainLoop
-			}
-			if gas < GasQuickStep {
-				exit = exitOutOfGas
-				break mainLoop
-			}
-			gas -= GasQuickStep
-			w := (*uint256.Int)(top)
-			w[0], w[1], w[2], w[3] = uint64(len(contract.Input)), 0, 0, 0
-			top = unsafe.Add(top, wordBytes)
-			pc++
-			continue
 		}
 
 		// What follows calls: the locals go where the callees find them.
