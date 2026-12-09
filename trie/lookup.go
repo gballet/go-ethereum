@@ -18,6 +18,7 @@ package trie
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -126,6 +127,12 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 			i := int(key[pos])
 			child = elems
 			for range i {
+				// A child is a hash more often than not, where the trie
+				// is dense: nothing to work out the length of.
+				if len(child) > hashLen && child[0] == byte(0x80+hashLen) {
+					child = child[1+hashLen:]
+					continue
+				}
 				n, err := rlpItemLen(child)
 				if err != nil {
 					return nil, fmt.Errorf("invalid full node at path %x: %v", key[:pos], err)
@@ -143,6 +150,13 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 				}
 				return value, nil
 			}
+		}
+		if len(child) > hashLen && child[0] == byte(0x80+hashLen) {
+			// A hash, as most children are: Split would say as much.
+			if blob, err = t.readRaw(hashNode(child[1:1+hashLen]), key[:pos]); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		kind, content, after, err := rlp.Split(child)
 		if err != nil {
@@ -191,7 +205,24 @@ func matchCompact(compact, key []byte) (n int, leaf, ok bool) {
 		}
 		i = 1
 	}
-	for _, b := range compact[1:] {
+	// Four bytes of the compact key against eight nibbles of the key at a
+	// time, which is most of a leaf's: the two nibbles of each byte two bytes
+	// apart, as the nibbles are, and the key's nibbles joined in pairs.
+	rest := compact[1:]
+	for ; len(rest) >= 4; rest, i = rest[4:], i+8 {
+		const even = 0x00ff00ff00ff00ff
+		nibbles := binary.LittleEndian.Uint64(key[i : i+8])
+		if nibbles&0xf0f0f0f0f0f0f0f0 != 0 {
+			return 0, leaf, false // the terminator, which is no nibble
+		}
+		c := uint64(binary.LittleEndian.Uint32(rest))
+		c = (c | c<<16) & 0x0000ffff0000ffff
+		c = (c | c<<8) & even
+		if (nibbles<<4|nibbles>>8)&even != c {
+			return 0, leaf, false
+		}
+	}
+	for _, b := range rest {
 		if key[i] != b>>4 || key[i+1] != b&0x0f {
 			return 0, leaf, false
 		}

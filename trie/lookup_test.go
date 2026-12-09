@@ -136,6 +136,53 @@ func TestMatchCompact(t *testing.T) {
 	}
 }
 
+// TestMatchCompactLong checks the paths that are compared a word at a time:
+// of every length up to a whole key's, with and without a terminator, against
+// keys that differ from them in one nibble, wherever it is, that end within
+// them, and that have a terminator where the path has a nibble.
+func TestMatchCompactLong(t *testing.T) {
+	prng := rand.New(rand.NewSource(7))
+	check := func(hex, key []byte) {
+		t.Helper()
+		compact := hexToCompact(hex)
+		n, leaf, ok := matchCompact(compact, key)
+		wantOK := bytes.HasPrefix(key, hex)
+		if ok != wantOK || (ok && n != len(hex)) || leaf != hasTerm(hex) {
+			t.Fatalf("matchCompact(%x, %x) = %d, %v, %v; want %d, %v, %v", compact, key, n, leaf, ok, len(hex), hasTerm(hex), wantOK)
+		}
+	}
+	for nibbles := 0; nibbles <= 66; nibbles++ {
+		for _, term := range []bool{false, true} {
+			hex := make([]byte, nibbles, nibbles+1)
+			for i := range hex {
+				hex[i] = byte(prng.Intn(16))
+			}
+			if term {
+				hex = append(hex, 16)
+			}
+			tail := []byte{3, 0, 15, 7, 1, 2, 4, 8, 16}
+			check(hex, hex)
+			check(hex, append(bytes.Clone(hex), tail...))
+			for i := range nibbles {
+				// One nibble off, by each of its bits and by all of them.
+				for _, flip := range []byte{1, 2, 4, 8, 15} {
+					key := append(bytes.Clone(hex), tail...)
+					key[i] ^= flip
+					check(hex, key)
+				}
+				// The key's terminator in place of a nibble, with more
+				// behind it than the path has left.
+				key := append(bytes.Clone(hex), tail...)
+				key[i] = 16
+				check(hex, key)
+				// The key ends there.
+				check(hex, hex[:i])
+				check(hex, append(bytes.Clone(hex[:i]), 16))
+			}
+		}
+	}
+}
+
 // TestRLPItemLen checks the header-only length against rlp.Split over the
 // header boundaries, and that a truncated item is rejected.
 func TestRLPItemLen(t *testing.T) {
