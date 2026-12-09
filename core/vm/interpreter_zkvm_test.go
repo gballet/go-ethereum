@@ -24,7 +24,10 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/params"
+	"github.com/holiman/uint256"
 )
 
 // With the zkvm tag the tests of the generated dispatch (TestInterpreterDiff,
@@ -60,6 +63,8 @@ func localOps() []localOp {
 		{op: ISZERO, gas: GasFastestStep, min: 1, max: limit, handler: "opIszero"},
 		{op: NOT, gas: GasFastestStep, min: 1, max: limit, handler: "opNot"},
 		{op: MUL, gas: GasFastStep, min: 2, max: limit, handler: "opMul"},
+		{op: ADDMOD, gas: GasMidStep, min: 3, max: limit, handler: "opAddmod"},
+		{op: MULMOD, gas: GasMidStep, min: 3, max: limit, handler: "opMulmod"},
 		{op: DIV, gas: GasFastStep, min: 2, max: limit, handler: "opDiv"},
 		{op: SDIV, gas: GasFastStep, min: 2, max: limit, handler: "opSdiv"},
 		{op: MOD, gas: GasFastStep, min: 2, max: limit, handler: "opMod"},
@@ -77,6 +82,10 @@ func localOps() []localOp {
 		{op: CALLDATASIZE, gas: GasQuickStep, max: limit - 1, handler: "opCallDataSize"},
 		{op: RETURNDATASIZE, gas: GasQuickStep, max: limit - 1, since: "IsByzantium", handler: "opReturnDataSize"},
 		{op: GAS, gas: GasQuickStep, max: limit - 1, handler: "opGas"},
+		{op: ADDRESS, gas: GasQuickStep, max: limit - 1, handler: "opAddress"},
+		{op: CALLER, gas: GasQuickStep, max: limit - 1, handler: "opCaller"},
+		{op: CALLVALUE, gas: GasQuickStep, max: limit - 1, handler: "opCallValue"},
+		{op: MSTORE8, gas: GasFastestStep, min: 2, max: limit, handler: "opMstore8", memory: true},
 	}
 	for i := range 32 {
 		ops = append(ops, localOp{op: PUSH1 + OpCode(i), gas: GasFastestStep, max: limit - 1, handler: fmt.Sprintf("opPush%d", i+1)})
@@ -265,9 +274,96 @@ func TestLocalArithmetic(t *testing.T) {
 			checkLocalDiff(t, append(asm(PUSH32, x, op), returnTop...), nil, 100_000)
 		}
 	}
+	// The two of three operands, with every modulus.
+	for _, op := range []OpCode{ADDMOD, MULMOD} {
+		for i, x := range words {
+			for j, y := range words {
+				if (i+j)%4 != 0 {
+					continue
+				}
+				for _, m := range words {
+					checkLocalDiff(t, append(asm(PUSH32, m, PUSH32, y, PUSH32, x, op), returnTop...), nil, 100_000)
+				}
+			}
+		}
+	}
 }
 
-// TestLocalMemory checks MLOAD, MSTORE and CALLDATALOAD on either side of
+// TestLocalShifts checks SHL, SHR and SAR by every count, with what is left
+// of a value after each: the words that a count of 64 or more moves, and the
+// bits that cross from one word to the next.
+func TestLocalShifts(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	values := [][]byte{bytes.Repeat([]byte{0xff}, 32), bytes.Repeat([]byte{0x80, 0, 0, 0, 0, 0, 0, 1}, 4)}
+	for range 3 {
+		w := make([]byte, 32)
+		r.Read(w)
+		values = append(values, w)
+	}
+	for _, op := range []OpCode{SHL, SHR, SAR} {
+		for _, value := range values {
+			for count := range 260 {
+				checkLocalDiff(t, append(asm(PUSH32, value, PUSH2, byte(count>>8), byte(count), op), returnTop...), nil, 100_000)
+			}
+		}
+	}
+}
+
+// TestLocalSignExtend checks SIGNEXTEND from every byte of a word, and from
+// past its last, with either sign there.
+func TestLocalSignExtend(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	values := [][]byte{bytes.Repeat([]byte{0x80}, 32), bytes.Repeat([]byte{0x7f}, 32), bytes.Repeat([]byte{0xff}, 32), make([]byte, 32)}
+	for range 4 {
+		w := make([]byte, 32)
+		r.Read(w)
+		values = append(values, w)
+	}
+	for _, value := range values {
+		for from := range 34 {
+			checkLocalDiff(t, append(asm(PUSH32, value, PUSH1, byte(from), SIGNEXTEND), returnTop...), nil, 100_000)
+		}
+		for _, from := range localWords(r) {
+			checkLocalDiff(t, append(asm(PUSH32, value, PUSH32, from, SIGNEXTEND), returnTop...), nil, 100_000)
+		}
+	}
+}
+
+// TestLocalContext checks ADDRESS, CALLER and CALLVALUE in a call whose
+// addresses and value have no two bytes alike: what the opcode pushes is what
+// the call was made with, in the table loop and in execLocal.
+func TestLocalContext(t *testing.T) {
+	var (
+		caller = common.HexToAddress("0x0102030405060708090a0b0c0d0e0f1011121314")
+		self   = common.HexToAddress("0xa1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4")
+		value  = new(uint256.Int).SetBytes(common.FromHex("0x7172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90"))
+	)
+	for _, tc := range []struct {
+		op   OpCode
+		want []byte
+	}{
+		{ADDRESS, common.LeftPadBytes(self[:], 32)},
+		{CALLER, common.LeftPadBytes(caller[:], 32)},
+		{CALLVALUE, value.PaddedBytes(32)},
+	} {
+		for _, fk := range diffForks {
+			for _, useTable := range []bool{true, false} {
+				statedb := newDiffState(t)
+				statedb.SetCode(self, append(asm(tc.op), returnTop...), tracing.CodeChangeUnspecified)
+				statedb.SetBalance(caller, new(uint256.Int).SetAllOne(), tracing.BalanceChangeUnspecified)
+				evm := NewEVM(diffBlockCtx(fk.merged), statedb, fk.cfg, Config{})
+				evm.SetTxContext(TxContext{Origin: caller, GasPrice: uint256.NewInt(1)})
+				evm.forceTableLoop = useTable
+				ret, left, err := evm.Call(caller, self, nil, NewGasBudget(100_000, 0), value)
+				if err != nil || !bytes.Equal(ret, tc.want) || left.ExecutionGas != 100_000-2-3-3-3-3-3 {
+					t.Fatalf("%v (fork %s, table loop %v): ret=%x err=%v gas left %d, want %x", tc.op, fk.name, useTable, ret, err, left.ExecutionGas, tc.want)
+				}
+			}
+		}
+	}
+}
+
+// TestLocalMemory checks MLOAD, MSTORE, MSTORE8 and CALLDATALOAD on either side of
 // what their fast paths take: the end of the memory, the end of the input.
 func TestLocalMemory(t *testing.T) {
 	r := rand.New(rand.NewSource(2))
@@ -286,10 +382,38 @@ func TestLocalMemory(t *testing.T) {
 			checkLocalDiff(t, append(asm(grow, push(off), MLOAD), returnTop...), input, gas)
 			checkLocalDiff(t, asm(grow, PUSH32, value, push(off), MSTORE, MSIZE, PUSH1, 0x00, RETURN), input, gas)
 			checkLocalDiff(t, asm(grow, PUSH32, value, push(off), MSTORE, PUSH1, 0x80, PUSH1, 0x00, RETURN), input, gas)
+			checkLocalDiff(t, asm(grow, PUSH32, value, push(off), MSTORE8, MSIZE, PUSH1, 0x00, MSTORE, PUSH1, 0x80, PUSH1, 0x00, RETURN), input, gas)
 			checkLocalDiff(t, append(asm(push(off), CALLDATALOAD), returnTop...), input, gas)
 			for _, size := range []int{0, 1, 31, 32, 33, 64} {
 				checkLocalDiff(t, append(asm(push(off), CALLDATALOAD), returnTop...), input[:size], gas)
 			}
+		}
+	}
+}
+
+// TestLocalMemoryGrowth checks the MSTORE that grows the memory, which
+// execLocal does itself where the memory has room: at every offset around
+// that room, twice over for the second to find what the first left, and with
+// the gas around what the growth costs.
+func TestLocalMemoryGrowth(t *testing.T) {
+	r := rand.New(rand.NewSource(6))
+	value := make([]byte, 32)
+	r.Read(value)
+	// The memory is 128 bytes when the opcode runs, with room for more: it
+	// has been appended to twice.
+	grow := asm(PUSH1, 0x01, PUSH1, 0x5f, MSTORE8, PUSH1, 0x01, PUSH1, 0x7f, MSTORE8)
+	tail := asm(MSIZE, PUSH2, 0x04, 0x00, MSTORE, GAS, PUSH2, 0x04, 0x20, MSTORE, PUSH2, 0x04, 0x40, PUSH1, 0x00, RETURN)
+	for off := 0; off < 0x300; off += 1 + off/40 {
+		store := asm(PUSH32, value, PUSH2, byte(off>>8), byte(off), MSTORE)
+		checkLocalDiff(t, asm(grow, store, tail), nil, 100_000)
+		for _, next := range []int{off + 1, off + 32, off + 33, 2 * off, 0x2f0} {
+			checkLocalDiff(t, asm(grow, store, PUSH32, value, PUSH2, byte(next>>8), byte(next), MSTORE, tail), nil, 100_000)
+		}
+	}
+	for _, off := range []int{97, 128, 150, 0x2f0} {
+		code := asm(grow, PUSH32, value, PUSH2, byte(off>>8), byte(off), MSTORE, tail)
+		for gas := uint64(20); gas < 140; gas++ {
+			checkLocalDiff(t, code, nil, gas)
 		}
 	}
 }
