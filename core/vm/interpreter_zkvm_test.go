@@ -329,6 +329,67 @@ func TestLocalJumps(t *testing.T) {
 		PUSH1, 0x0b, PUSH1, 0x15, PUSH1, 0x00, CREATE, returnTop), nil, 1_000_000)
 }
 
+// TestLocalJumpPairs checks the jumps that execLocal takes together with the
+// PUSH2 of their destination and with the JUMPDEST they land on: with the gas
+// around what the three cost, at the stack depths where one of them fails,
+// to destinations that are not one, and at the end of the code.
+func TestLocalJumpPairs(t *testing.T) {
+	// The analysis is the work of a first jump, which is not in a pair.
+	head := asm(PUSH1, 0x03, JUMP, JUMPDEST)
+	// A JUMPDEST after a byte, one inside the data of a PUSH2, one after it,
+	// and the return of a marker.
+	tail := asm(STOP, JUMPDEST, PUSH2, byte(JUMPDEST), byte(JUMPDEST), JUMPDEST, PUSH1, 0x2a, returnTop)
+	pair := func(dest int, jump OpCode) []byte {
+		return asm(PUSH2, byte(dest>>8), byte(dest), jump)
+	}
+	gases := []uint64{100_000}
+	for gas := uint64(10); gas <= 40; gas++ {
+		gases = append(gases, gas)
+	}
+	for _, dest := range append([]int{0x100, 0x7fff, 0xffff}, intRange(48)...) {
+		for _, gas := range gases {
+			checkLocalDiff(t, asm(head, pair(dest, JUMP), tail), nil, gas)
+			checkLocalDiff(t, asm(head, pair(dest, JUMPI), tail), nil, gas) // no condition
+			for _, cond := range []int{0, 1} {
+				checkLocalDiff(t, asm(head, PUSH1, cond, pair(dest, JUMPI), tail), nil, gas)
+			}
+		}
+	}
+	// A condition that is one only above its low 64 bits.
+	for _, i := range []int{0, 15, 23} {
+		cond := make([]byte, 32)
+		cond[i] = 1
+		checkLocalDiff(t, asm(head, PUSH32, cond, pair(4+33+4+1, JUMPI), tail), nil, 100_000)
+	}
+	// The stack with no room for the destination, and with just enough.
+	for _, depth := range []int{int(params.StackLimit) - 2, int(params.StackLimit) - 1, int(params.StackLimit)} {
+		fill := bytes.Repeat([]byte{byte(CALLDATASIZE)}, depth)
+		dest := len(head) + depth + 4 + 1
+		for _, jump := range []OpCode{JUMP, JUMPI} {
+			checkLocalDiff(t, asm(head, fill, pair(dest, jump), tail), []byte{1}, 1_000_000)
+			checkLocalDiff(t, asm(head, fill, pair(dest, jump), tail), nil, 1_000_000)
+		}
+	}
+	// The end of the code after each byte of a pair, which jumps back to the
+	// first JUMPDEST until the gas runs out.
+	for _, jump := range []OpCode{JUMP, JUMPI} {
+		whole := asm(head, PUSH1, 0x01, pair(3, jump))
+		for cut := range 5 {
+			for _, gas := range []uint64{100_000, 500, 499, 498, 497} {
+				checkLocalDiff(t, whole[:len(whole)-cut], nil, gas)
+			}
+		}
+	}
+}
+
+func intRange(n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = i
+	}
+	return s
+}
+
 // TestLocalAfterCalls checks that the stack is where execLocal left it after
 // a call has run in a frame above: the callee's stack is carved out of the
 // same arena, which it may have had to move.
@@ -366,7 +427,11 @@ func TestLocalRandom(t *testing.T) {
 			op := pool[r.Intn(len(pool))]
 			if op == JUMP || op == JUMPI || op == MLOAD || op == MSTORE || op == CALLDATALOAD {
 				// A small operand more often than not, to land somewhere.
-				if r.Intn(4) > 0 {
+				switch r.Intn(4) {
+				case 0:
+				case 1:
+					code = append(code, byte(PUSH2), 0x00, byte(r.Intn(96)))
+				default:
 					code = append(code, byte(PUSH1), byte(r.Intn(96)))
 				}
 			}
