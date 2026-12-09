@@ -28,8 +28,8 @@ import (
 
 // ZisK proves a 256-bit multiplication with a division in one row of a
 // machine made for it, where the same arithmetic in instructions is hundreds
-// of rows of the main one. The results are those of the EVM in every case, a zero
-// divisor or modulus included.
+// of rows of the main one. An ADDMOD is that machine's a*1+b. The results
+// are those of the EVM in every case, a zero divisor or modulus included.
 
 // le is x as ZisK takes a word: four limbs, least significant first, which
 // is what a uint256.Int is.
@@ -52,6 +52,11 @@ func wordMod(z, x, y *uint256.Int) {
 		return
 	}
 	*le(z) = zkvm.U256LEMod(le(x), le(y))
+}
+
+// wordAddMod sets z to (x + y) % m, as ADDMOD does.
+func wordAddMod(z, x, y, m *uint256.Int) {
+	*le(z) = zkvm.U256LEAddMod(le(x), le(y), le(m))
 }
 
 // wordMulMod sets z to x * y % m, as MULMOD does.
