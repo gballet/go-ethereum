@@ -60,7 +60,12 @@ const (
 // Zbb extension (GORISCV64=rva22u64), for which the compiler reads a
 // big-endian word a byte at a time, 22 instructions, as it assumes that no
 // load may be unaligned: a zkVM, which this file is for, has no such limit.
-const loadsUnaligned = runtime.GOARCH == "wasm" || runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "riscv64"
+//
+// The compiler makes the same two instructions of encoding/binary on some of
+// these, where it inlines it, which it does not in a function as long as
+// execLocal: a call for every word, and every local of the loop in memory
+// around it.
+const loadsUnaligned = runtime.GOARCH == "wasm" || runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "riscv64" || runtime.GOARCH == "zisk"
 
 // be64 returns the 8 bytes at p as a big-endian integer.
 func be64(p unsafe.Pointer) uint64 {
@@ -578,7 +583,25 @@ mainLoop:
 				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
 				store := mem.store
 				if q[5]|q[6]|q[7] != 0 || q[4] > uint64(len(store)) || uint64(len(store))-q[4] < 32 {
-					break
+					// The memory grows, as it does a word at a time under
+					// the writes of a contract that fills it. Within what it
+					// has room for, Resize only sets its length, and the gas
+					// is that of its size in words (memoryGasCost): there is
+					// nothing to call.
+					words := (q[4] + 63) / 32
+					if q[5]|q[6]|q[7] != 0 || q[4] > uint64(cap(store)) || words*32 > uint64(cap(store)) {
+						break
+					}
+					fee := words*params.MemoryGas + words*words/params.QuadCoeffDiv
+					grown := fee - mem.lastGasCost
+					if gas < GasFastestStep+grown {
+						exit = exitOutOfGas
+						break mainLoop
+					}
+					gas -= grown
+					mem.lastGasCost = fee
+					store = store[:words*32]
+					mem.store = store
 				}
 				if gas < GasFastestStep {
 					exit = exitOutOfGas
@@ -590,6 +613,26 @@ mainLoop:
 				putBE64(unsafe.Add(b, 8), q[2])
 				putBE64(unsafe.Add(b, 16), q[1])
 				putBE64(unsafe.Add(b, 24), q[0])
+				top = unsafe.Add(top, -2*wordBytes)
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case MSTORE8:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
+				store := mem.store
+				if q[5]|q[6]|q[7] != 0 || q[4] >= uint64(len(store)) {
+					break // the memory grows: the handler's
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				store[q[4]] = byte(q[0])
 				top = unsafe.Add(top, -2*wordBytes)
 				ip = unsafe.Add(ip, 1)
 				continue
@@ -763,8 +806,69 @@ mainLoop:
 				ip = unsafe.Add(ip, 1)
 				continue
 
-			case MUL, DIV, SDIV, MOD, SMOD, SIGNEXTEND:
-				// These and the next two call into uint256: see below.
+			case MUL, DIV:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastStep
+				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the second item, then the top one
+				if q[1]|q[2]|q[3]|q[5]|q[6]|q[7] != 0 {
+					slow = slowArith // in uint256: see below
+					break
+				}
+				// Sizes, offsets and counts: operands of one machine word,
+				// whose product is two and whose quotient is an instruction.
+				if op == MUL {
+					q[1], q[0] = bits.Mul64(q[4], q[0])
+				} else if q[0] != 0 {
+					q[0] = q[4] / q[0]
+				}
+				top = unsafe.Add(top, -wordBytes)
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case SIGNEXTEND:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the value, then the index of its top byte
+				if q[5]|q[6]|q[7] == 0 && q[4] < 31 {
+					// The sign is the top bit of that byte: the word that has
+					// it is extended from there, and the words above are the
+					// sign all over.
+					bit := q[4]*8 + 7
+					up := 63 - bit%64
+					switch bit / 64 {
+					case 0:
+						v := int64(q[0]<<up) >> up
+						q[0], q[1], q[2], q[3] = uint64(v), uint64(v>>63), uint64(v>>63), uint64(v>>63)
+					case 1:
+						v := int64(q[1]<<up) >> up
+						q[1], q[2], q[3] = uint64(v), uint64(v>>63), uint64(v>>63)
+					case 2:
+						v := int64(q[2]<<up) >> up
+						q[2], q[3] = uint64(v), uint64(v>>63)
+					default:
+						q[3] = uint64(int64(q[3]<<up) >> up)
+					}
+				}
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case SDIV, MOD, SMOD:
+				// These and BYTE call into uint256: see below.
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
 					exit, need = exitUnderflow, 2
 					break mainLoop
@@ -776,7 +880,46 @@ mainLoop:
 				gas -= GasFastStep
 				slow = slowArith
 
-			case SLT, SGT, BYTE:
+			case ADDMOD, MULMOD:
+				if uintptr(top)-uintptr(lo) < 3*wordBytes {
+					exit, need = exitUnderflow, 3
+					break mainLoop
+				}
+				if gas < GasMidStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasMidStep
+				slow = slowArith3
+
+			case SLT, SGT:
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the second item, then the top one
+				// The order of signed words is that of unsigned ones with
+				// the sign bits flipped: the borrow of top - second for SLT,
+				// of second - top for SGT, as LT and GT have it.
+				a, b := (*[4]uint64)(q[4:]), (*[4]uint64)(q[:4])
+				if op == SGT {
+					a, b = b, a
+				}
+				_, c := bits.Sub64(a[0], b[0], 0)
+				_, c = bits.Sub64(a[1], b[1], c)
+				_, c = bits.Sub64(a[2], b[2], c)
+				_, c = bits.Sub64(a[3]^(1<<63), b[3]^(1<<63), c)
+				q[0], q[1], q[2], q[3] = c, 0, 0, 0
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case BYTE:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
 					exit, need = exitUnderflow, 2
 					break mainLoop
@@ -788,7 +931,88 @@ mainLoop:
 				gas -= GasFastestStep
 				slow = slowArith
 
-			case SHL, SHR, SAR:
+			case ADDRESS, CALLER, CALLVALUE:
+				if top == hi {
+					exit = exitOverflow
+					break mainLoop
+				}
+				if gas < GasQuickStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasQuickStep
+				w := (*uint256.Int)(top)
+				if op == CALLVALUE {
+					*w = *contract.value
+				} else {
+					a := &contract.caller
+					if op == ADDRESS {
+						a = &contract.address
+					}
+					// 20 bytes, the most significant first.
+					w[0], w[1], w[2], w[3] = be64(unsafe.Pointer(&a[12])), be64(unsafe.Pointer(&a[4])), be64(unsafe.Pointer(a))>>32, 0
+				}
+				top = unsafe.Add(top, wordBytes)
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case SHL, SHR:
+				if !evm.chainRules.IsConstantinople {
+					break
+				}
+				if uintptr(top)-uintptr(lo) < 2*wordBytes {
+					exit, need = exitUnderflow, 2
+					break mainLoop
+				}
+				if gas < GasFastestStep {
+					exit = exitOutOfGas
+					break mainLoop
+				}
+				gas -= GasFastestStep
+				// The shifts of masks and of selectors, by a count that
+				// PUSH1 has just pushed nine times in ten: by whole words
+				// first, which moves them, then by what is left of the count,
+				// each word with the bits of its neighbour. The count of the
+				// second shift of a word is kept under 64, the word having
+				// lost a bit already, for the compiler to have nothing to
+				// guard against.
+				top = unsafe.Add(top, -wordBytes)
+				q := (*[8]uint64)(unsafe.Add(top, -wordBytes)) // the value, then the count
+				v0, v1, v2, v3 := q[0], q[1], q[2], q[3]
+				if q[5]|q[6]|q[7] != 0 || q[4] >= 256 {
+					v0, v1, v2, v3 = 0, 0, 0, 0
+				} else if bits, rest := q[4]&63, (63-q[4])&63; op == SHL {
+					switch q[4] >> 6 {
+					case 1:
+						v0, v1, v2, v3 = 0, v0, v1, v2
+					case 2:
+						v0, v1, v2, v3 = 0, 0, v0, v1
+					case 3:
+						v0, v1, v2, v3 = 0, 0, 0, v0
+					}
+					v3 = v3<<bits | v2>>1>>rest
+					v2 = v2<<bits | v1>>1>>rest
+					v1 = v1<<bits | v0>>1>>rest
+					v0 <<= bits
+				} else {
+					switch q[4] >> 6 {
+					case 1:
+						v0, v1, v2, v3 = v1, v2, v3, 0
+					case 2:
+						v0, v1, v2, v3 = v2, v3, 0, 0
+					case 3:
+						v0, v1, v2, v3 = v3, 0, 0, 0
+					}
+					v0 = v0>>bits | v1<<1<<rest
+					v1 = v1>>bits | v2<<1<<rest
+					v2 = v2>>bits | v3<<1<<rest
+					v3 >>= bits
+				}
+				q[0], q[1], q[2], q[3] = v0, v1, v2, v3
+				ip = unsafe.Add(ip, 1)
+				continue
+
+			case SAR:
 				if !evm.chainRules.IsConstantinople {
 					break
 				}
@@ -950,34 +1174,8 @@ mainLoop:
 				wordMod(y, x, y)
 			case SMOD:
 				y.SMod(x, y)
-			case SIGNEXTEND:
-				y.ExtendSign(y, x)
-			case SLT:
-				if x.Slt(y) {
-					y.SetOne()
-				} else {
-					y.Clear()
-				}
-			case SGT:
-				if x.Sgt(y) {
-					y.SetOne()
-				} else {
-					y.Clear()
-				}
 			case BYTE:
 				y.Byte(x)
-			case SHL:
-				if x.LtUint64(256) {
-					y.Lsh(y, uint(x.Uint64()))
-				} else {
-					y.Clear()
-				}
-			case SHR:
-				if x.LtUint64(256) {
-					y.Rsh(y, uint(x.Uint64()))
-				} else {
-					y.Clear()
-				}
 			case SAR:
 				if x.GtUint64(256) {
 					if y.Sign() >= 0 {
@@ -988,6 +1186,19 @@ mainLoop:
 				} else {
 					y.SRsh(y, uint(x.Uint64()))
 				}
+			}
+
+		case slowArith3:
+			// ADDMOD and MULMOD, which a zkVM may have a precompile for. The
+			// opcode has checked that there are three items and has charged
+			// its gas.
+			x, y, z := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(top, -2*wordBytes)), (*uint256.Int)(unsafe.Add(top, -3*wordBytes))
+			stack.size, stack.inner.top = sp-2, stack.bottom+sp-2
+			*at = uint64(uintptr(ip)-uintptr(base)) + 1
+			if op == ADDMOD {
+				wordAddMod(z, x, y, z)
+			} else {
+				wordMulMod(z, x, y, z)
 			}
 
 		default:
