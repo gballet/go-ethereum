@@ -867,7 +867,7 @@ func (t *Trie) hashRoot() []byte {
 		return types.EmptyRootHash.Bytes()
 	}
 	// If the number of changes is below 100, we let one thread handle it
-	h := newHasher(t.unhashed >= 100)
+	h := newHasher(hashesInParallel && t.unhashed >= 100)
 	defer func() {
 		returnHasherToPool(h)
 		t.unhashed = 0

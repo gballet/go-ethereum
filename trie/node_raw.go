@@ -28,3 +28,7 @@ func rawOf([]byte) rawNode { return rawNode{} }
 func (f nodeFlag) childChanged(i byte) nodeFlag { return nodeFlag{dirty: true} }
 
 func (h *hasher) patchFullNode(n *fullNode) []byte { return nil }
+
+// hashesInParallel is whether a trie with many changes is hashed by a
+// goroutine for each child of its root.
+const hashesInParallel = true
