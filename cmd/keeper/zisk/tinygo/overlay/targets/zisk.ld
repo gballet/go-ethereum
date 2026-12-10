@@ -1,15 +1,17 @@
 /* TinyGo on the ZisK zkVM: the memory map of zisk/core/src/mem.rs.
  *
- *   0x9000_0000  ROM: code and read-only data, up to the ZisK library at 0x97E0_0000
- *   0xA000_0000  RAM: the stack ZisK reserves (4MB)
- *   0xA040_0000  RAM: system area (registers, UART, CSRs) and public output: not ours
- *   0xA043_0000  RAM: .data, .bss, heap, up to the ZisK library RAM at 0xBFFC_0000
+ *   0xA800_0000  ROM: code and read-only data, up to the ZisK library at 0xAFE0_0000
+ *   0xC000_0000  RAM: the stack ZisK reserves (4MB)
+ *   0xC040_0000  RAM: system area (registers, UART, CSRs), public output and the RAM
+ *                of the ZisK libraries: not ours
+ *   0xC047_0000  RAM: .data, .bss, heap, up to the end of the 512MB that the
+ *                executors reserve, 0xE000_0000
  */
 MEMORY
 {
-    FLASH_TEXT (rx) : ORIGIN = 0x90000000, LENGTH = 0x07E00000
-    STACK (rw)      : ORIGIN = 0xA0000000, LENGTH = 0x00400000
-    RAM (rw)        : ORIGIN = 0xA0430000, LENGTH = 0x1FB90000
+    FLASH_TEXT (rx) : ORIGIN = 0xA8000000, LENGTH = 0x07E00000
+    STACK (rw)      : ORIGIN = 0xC0000000, LENGTH = 0x00400000
+    RAM (rw)        : ORIGIN = 0xC0470000, LENGTH = 0x1FB90000
 }
 
 /* ZisK wants the code in a segment of its own, executable and not readable. */
