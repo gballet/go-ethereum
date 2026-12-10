@@ -2,7 +2,7 @@
 # TinyGo 0.44 builds its support libraries (compiler-rt, picolibc) for every riscv64 target
 # with a hard-coded -march=rv64gc and the default (medlow) code model, whatever the target's
 # features and code-model say. On ZisK that gives compressed instructions (not decoded by
-# default) and, with soft float, absolute relocations that cannot reach code at 0x90000000.
+# default) and, with soft float, absolute relocations that cannot reach code at 0xa8000000.
 # This rebuilds both libraries with TinyGo's own clang and the flags the zisk target needs,
 # and leaves them in $1 in the layout of TinyGo's cache, to be copied over it.
 set -eu

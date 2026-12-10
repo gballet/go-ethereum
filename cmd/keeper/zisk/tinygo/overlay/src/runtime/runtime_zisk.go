@@ -12,7 +12,7 @@ import (
 	"unsafe"
 )
 
-var ziskUART = (*volatile.Register8)(unsafe.Pointer(uintptr(0xa0400200)))
+var ziskUART = (*volatile.Register8)(unsafe.Pointer(uintptr(0xc0400200)))
 
 //export main
 func main() {
