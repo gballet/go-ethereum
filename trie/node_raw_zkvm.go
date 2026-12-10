@@ -130,3 +130,11 @@ func (h *hasher) patchChildren(n *fullNode, buf []byte, changed uint32) bool {
 	}
 	return true
 }
+
+// hashesInParallel is whether a trie with many changes is hashed by a
+// goroutine for each child of its root. A zkVM guest has one thread: a
+// goroutine is some thousand instructions that hash nothing. And a hasher
+// that patches the encoding of a node goes on to its children itself, where
+// the one that makes goroutines hands them to others that make none: it
+// would make sixteen more at every node below that it cannot patch.
+const hashesInParallel = false
