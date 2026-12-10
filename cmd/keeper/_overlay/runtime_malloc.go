@@ -1062,27 +1062,86 @@ const runtimeFreegcEnabled = goexperiment.RuntimeFreegc && !asanenabled && !msan
 // are zero, and is never freed. That is what debug.sbrk already means to the
 // rest of the runtime, which neither collects such memory nor attaches
 // finalizers to it; preMallocgcDebug gets it from persistentalloc, which is
-// this without the call on the system stack and four function calls deep.
+// this without the call on the system stack and four function calls deep,
+// and from the system rather than from the heap (see bumpPages).
 var bump struct{ next, end uintptr }
+
+// bumpSlab is the pages of the heap that bumpPages has left, and bumpGrown
+// whether it has had the heap grow.
+var (
+	bumpSlab  struct{ next, end uintptr }
+	bumpGrown bool
+)
 
 // bumpSlow allocates size bytes when the chunk does not hold them.
 func bumpSlow(size, align uintptr) unsafe.Pointer {
 	const chunk = 4 << 20
 	if size >= chunk/16 {
 		// Its own memory: the chunk goes on.
-		p := persistentalloc(size, max(align, 16), &memstats.other_sys)
-		if p == nil {
+		return bumpPages(size)
+	}
+	// Whole pages: the chunk is aligned to any alignment asked for here.
+	p := uintptr(bumpPages(chunk))
+	bump.next, bump.end = p+size, p+chunk
+	return unsafe.Pointer(p)
+}
+
+// bumpPages returns size bytes of pages that are zero and are never freed.
+//
+// They are pages of the heap that the allocator manages itself, as the
+// runtime does those of the stacks and of the collector's buffers, which is
+// what they are counted as: the collector neither frees nor scans them, and
+// no address in them is taken for an object of the heap, which is how the
+// rest of the runtime sees the memory of persistentalloc under debug.sbrk.
+//
+// They are not persistentalloc's, which asks the system for anything large.
+// The system of a guest may not be one that gives what it is asked for: the
+// libc of the ZisK riscv64 guest, with no MMU to back lazily the tables that
+// the runtime reserves over the whole address space, takes a mapping of 8MB
+// or more that is not an arena of the heap for one of them, and backs the
+// few KB of it that such a table can be read at. An object of that size from
+// persistentalloc shared its memory with everything allocated after it: the
+// table of a witness of 32,768 nodes or more.
+//
+// The heap is asked for a slab of them at a time, and grown by it first: an
+// allocation that the heap has no room for looks for it in every entry of
+// the top level of its index before it grows, 130,000 instructions.
+func bumpPages(size uintptr) unsafe.Pointer {
+	const slab = 16 << 20
+	size = alignUp(size, pageSize)
+	if size > bumpSlab.end-bumpSlab.next {
+		n := alignUp(max(size, slab), pallocChunkBytes)
+		var s *mspan
+		systemstack(func() {
+			h := &mheap_
+			if !bumpGrown {
+				// The heap leaves a random number of the first pages it
+				// maps unused (randomizeHeapBase): a page for it to do
+				// that with, and not with what is asked of it next.
+				bumpGrown = true
+				h.allocManual(1, spanAllocWorkBuf)
+			}
+			lock(&h.lock)
+			_, ok := h.grow(n / pageSize)
+			unlock(&h.lock)
+			if ok {
+				s = h.allocManual(n/pageSize, spanAllocWorkBuf)
+			}
+		})
+		if s == nil {
 			throw("out of memory")
 		}
-		return p
+		if s.needzero != 0 {
+			memclrNoHeapPointers(unsafe.Pointer(s.base()), n)
+		}
+		if size > slab {
+			// Its own pages: the slab goes on.
+			return unsafe.Pointer(s.base())
+		}
+		bumpSlab.next, bumpSlab.end = s.base(), s.base()+n
 	}
-	// At this size persistentalloc gets whole pages from the system: the
-	// chunk is aligned to any alignment asked for here.
-	p := uintptr(persistentalloc(chunk, tagAlign, &memstats.other_sys))
-	if p == 0 {
-		throw("out of memory")
-	}
-	bump.next, bump.end = p+size, p+chunk
+	p := bumpSlab.next
+	bumpSlab.next += size
 	return unsafe.Pointer(p)
 }
 
