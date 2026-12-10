@@ -21,7 +21,7 @@ GOOS=openbsd GOARCH=riscv64 GORISCV64=rva22u64 CGO_ENABLED=0 go build -tags zisk
 
 The ELF contains no compressed (RVC) instructions: ZisK only decodes them when built with its `compressed` feature, which is off by default. `extld.sh` builds the shim for RV64IMAFD, and the flags above stop the Go compiler and assembler from emitting RVC, which they do by default since Go 1.26.
 
-Three settings are there for the step count only, and the build works without any of them. What each saves is given for 10 mainnet blocks (3,552,383,426 steps) and for the example block (1,718,180):
+Three settings are there for the step count only, and the build works without any of them. What each saves is given for 10 mainnet blocks (3,552,383,426 steps) and for the example block (1,718,180), as measured on `ziskemu` 1.4.0-alpha, before the layout of ZisK 1.5:
 
 - `GORISCV64=rva22u64` lets the compiler use the Zba, Zbb and Zbs extensions, which ZisK decodes: 1.6%, 57,856 steps. `rva23u64` does not run.
 - `-overlay` replaces three files of the Go tree, each with a whole file made from the one of Go 1.27.4. With another release, leave out a replacement whose original has changed (`build/ci.go` compares their SHA-256 and does so).
@@ -52,7 +52,7 @@ Under the `zkvm` tag, geth also skips its own goroutines on the keeper path: the
 
 ## Running
 
-The input is the RLP-encoded payload. ZisK maps it in memory (at `0x10000010`, after 8 reserved bytes and its 8-byte length), and keeper gets it from the zkVM's `read_input`, without copying it. Pass it as a legacy input file, which adds the length prefix:
+The input is the RLP-encoded payload. ZisK maps it in memory (at `0x20000010`, after 8 reserved bytes and its 8-byte length), and keeper gets it from the zkVM's `read_input`, without copying it. Pass it as a legacy input file, which adds the length prefix:
 
 ```bash
 ziskemu -e keeper-zisk.elf --legacy-inputs payload.rlp
@@ -70,14 +70,14 @@ cargo build --release -p ziskemu --features float
 
 ### Example run
 
-`ziskemu` 1.4.0-alpha built with `float`, running the build above (Go 1.27.4) on the example Hoodi block (`1192c3_payload.rlp`):
+`ziskemu` 1.5.0-alpha (`pre-develop-1.5.0-alpha`) built with `float`, running the build above (Go 1.27.4) on the example Hoodi block (`1192c3_payload.rlp`):
 
 | Input | Result | Steps |
 |---|---|---|
-| valid payload | exit 0 | 1,718,180 |
-| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 1,724,024 |
+| valid payload | exit 0 | 1,588,394 |
+| header state root replaced | `stateless self-validation root mismatch`, exit 11 | 1,593,936 |
 
-`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 1,766,200,583 steps.
+`internal/precompilecheck` built the same way passes its 1,000 checks (the precompile test vectors of `core/vm` and the secp256k1 group law) in 1,757,356,911 steps.
 
 ### Where the steps go
 
