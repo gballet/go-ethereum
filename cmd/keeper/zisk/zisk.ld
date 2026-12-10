@@ -2,28 +2,31 @@
  * Linker script for keeper built as GOOS=openbsd GOARCH=riscv64 and linked
  * against the libc shim in this directory, targeting the ZisK zkVM.
  *
- * ZisK memory map (see zisk/core/src/mem.rs):
+ * ZisK memory map (see zisk/core/src/mem.rs), as of ZisK 1.5 and its 33-bit
+ * addresses:
  *
- *   0x1000_0000  input data (read-only): 8 reserved bytes, the 8-byte LE
+ *   0x2000_0000  input data (read-only): 8 reserved bytes, the 8-byte LE
  *                length of the payload, then the payload
- *   0x9000_0000  ROM: program code and read-only data
- *   0x97E0_0000  ROM: ZisK library (1MB, must not be overlapped)
- *   0x97F0_0000  ROM: ZisK float library (1MB, must not be overlapped)
- *   0xA000_0000  RAM: initial stack (4MB)
- *   0xA040_0000  RAM: system area (registers, UART at +0x200, CSRs)
- *   0xA041_0000  RAM: public output (128KB)
- *   0xA043_0000  RAM: .data/.bss, then the heap managed by libc.c
- *   0xBFFC_0000  RAM: ZisK library RAM (192KB, must not be overlapped)
- *   0xBFFF_0000  RAM: ZisK float library RAM (64KB, must not be overlapped)
- *   0xC000_0000  end of RAM
+ *   0xA800_0000  ROM: program code and read-only data
+ *   0xAFE0_0000  ROM: ZisK library (1MB, must not be overlapped)
+ *   0xAFF0_0000  ROM: ZisK float library (1MB, must not be overlapped)
+ *   0xC000_0000  RAM: initial stack (4MB)
+ *   0xC040_0000  RAM: system area (registers, UART at +0x200, CSRs)
+ *   0xC041_0000  RAM: public output (128KB)
+ *   0xC043_0000  RAM: ZisK float library RAM (64KB, must not be overlapped)
+ *   0xC044_0000  RAM: ZisK library RAM (192KB, must not be overlapped)
+ *   0xC047_0000  RAM: .data/.bss, then the heap managed by libc.c
+ *   0xE000_0000  end of the RAM that the executors reserve: 512MB of a
+ *                window of 2GB, which is theirs whole only when they are
+ *                built with the ram_2gb feature
  */
 
 OUTPUT_ARCH("riscv")
 ENTRY(_start)
 
 MEMORY {
-  rom (rx) : ORIGIN = 0x90000000, LENGTH = 0x07E00000
-  ram (rw) : ORIGIN = 0xA0000000, LENGTH = 0x1FFC0000
+  rom (rx) : ORIGIN = 0xA8000000, LENGTH = 0x07E00000
+  ram (rw) : ORIGIN = 0xC0000000, LENGTH = 0x20000000
 }
 
 PHDRS {
@@ -65,9 +68,10 @@ SECTIONS {
     _init_stack_top = .;
   } >ram :stack
 
-  /* ZisK system area and public output, reserved so nothing is placed there. */
+  /* ZisK system area, public output and the RAM of the two libraries,
+   * reserved so nothing is placed there. */
   .zisk_sys (NOLOAD) : {
-    . += 0x30000;
+    . += 0x70000;
   } >ram :sys
 
   .go.buildinfo : { *(.go.buildinfo) } >ram :data
