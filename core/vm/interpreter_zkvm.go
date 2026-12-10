@@ -126,6 +126,18 @@ const (
 // handler, the jump destination analysis, the allocation of an error) first
 // writes them where they belong (the contract's gas, the stack's size, at),
 // and reads them back afterwards if it comes back.
+//
+// The function has a length to keep under: into one of more than 5000 nodes
+// the compiler inlines only the smallest functions, and wasm has no
+// instruction for a subtraction with borrow or for the bytes of a word
+// reversed. Past that length math/bits is called in every ADD, LT and PUSH,
+// and a wasm guest executes a tenth more instructions for it. That is why
+// the opcodes that cannot run share the statements they leave by, and why
+// wordArith and exitError are functions. To check, after adding to it:
+//
+//	GOOS=wasip1 GOARCH=wasm go build -tags zkvm -gcflags=-m ./core/vm 2>&1 | grep 'interpreter_zkvm.*bits.Sub64'
+//
+// which lists the calls that were inlined, or nothing.
 func (evm *EVM) execLocal(scope *ScopeContext) ([]byte, error) {
 	var (
 		contract = scope.Contract
@@ -197,12 +209,10 @@ mainLoop:
 						break mainLoop
 					}
 					if top == hi {
-						exit = exitOverflow
-						break mainLoop
+						goto overflow
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					// The item from the bottom of the stack: its distance from
@@ -222,8 +232,7 @@ mainLoop:
 						break mainLoop
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					a, b := (*uint256.Int)(unsafe.Add(top, -wordBytes)), (*uint256.Int)(unsafe.Add(lo, have-depth))
@@ -239,12 +248,10 @@ mainLoop:
 					break // no data, or nothing after it: the handler's case
 				}
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				w := (*uint256.Int)(top)
@@ -258,12 +265,10 @@ mainLoop:
 					break // not all its data, or not two bytes after it: the handler's case
 				}
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				data := be16(unsafe.Add(ip, 1))
@@ -316,12 +321,10 @@ mainLoop:
 						break
 					}
 					if top == hi {
-						exit = exitOverflow
-						break mainLoop
+						goto overflow
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
@@ -337,12 +340,10 @@ mainLoop:
 						break
 					}
 					if top == hi {
-						exit = exitOverflow
-						break mainLoop
+						goto overflow
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
@@ -359,12 +360,10 @@ mainLoop:
 						break
 					}
 					if top == hi {
-						exit = exitOverflow
-						break mainLoop
+						goto overflow
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
@@ -385,12 +384,10 @@ mainLoop:
 						break
 					}
 					if top == hi {
-						exit = exitOverflow
-						break mainLoop
+						goto overflow
 					}
 					if gas < GasFastestStep {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= GasFastestStep
 					w := (*uint256.Int)(top)
@@ -422,12 +419,10 @@ mainLoop:
 					break
 				}
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				w := (*uint256.Int)(top)
@@ -438,12 +433,10 @@ mainLoop:
 
 			case POP:
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				top = unsafe.Add(top, -wordBytes)
@@ -452,8 +445,7 @@ mainLoop:
 
 			case JUMPDEST:
 				if gas < params.JumpdestGas {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= params.JumpdestGas
 				ip = unsafe.Add(ip, 1)
@@ -465,12 +457,10 @@ mainLoop:
 					break
 				}
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				if gas < GasMidStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasMidStep
 				if evm.abort.Load() {
@@ -479,8 +469,7 @@ mainLoop:
 				top = unsafe.Add(top, -wordBytes)
 				dest := (*uint256.Int)(top)
 				if dest[1]|dest[2]|dest[3] != 0 {
-					exit = exitInvalidJump
-					break mainLoop
+					goto invalidJump
 				}
 				if dest[0] >= lastPC || !contract.analysis.jumpdest(dest[0]) {
 					// Not a destination that the analysis has, and it does
@@ -492,8 +481,7 @@ mainLoop:
 				// The destination is a JUMPDEST, which is nothing but its
 				// gas: taken here, it is not an opcode to fetch.
 				if gas < params.JumpdestGas {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= params.JumpdestGas
 				ip = unsafe.Add(base, dest[0]+1)
@@ -505,12 +493,10 @@ mainLoop:
 					break
 				}
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasSlowStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasSlowStep
 				if evm.abort.Load() {
@@ -523,16 +509,14 @@ mainLoop:
 					continue
 				}
 				if q[5]|q[6]|q[7] != 0 {
-					exit = exitInvalidJump
-					break mainLoop
+					goto invalidJump
 				}
 				if q[4] >= lastPC || !contract.analysis.jumpdest(q[4]) {
 					slow, target = slowJump, q[4]
 					break
 				}
 				if gas < params.JumpdestGas {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= params.JumpdestGas
 				ip = unsafe.Add(base, q[4]+1)
@@ -540,8 +524,7 @@ mainLoop:
 
 			case MLOAD:
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				// Within the memory there is: no expansion to pay for.
 				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
@@ -550,8 +533,7 @@ mainLoop:
 					break
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				b := unsafe.Pointer(&store[w[0]])
@@ -561,8 +543,7 @@ mainLoop:
 
 			case MSTORE:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
 				store := mem.store
@@ -579,8 +560,7 @@ mainLoop:
 					fee := words*params.MemoryGas + words*words/params.QuadCoeffDiv
 					grown := fee - mem.lastGasCost
 					if gas < GasFastestStep+grown {
-						exit = exitOutOfGas
-						break mainLoop
+						goto outOfGas
 					}
 					gas -= grown
 					mem.lastGasCost = fee
@@ -588,8 +568,7 @@ mainLoop:
 					mem.store = store
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				b := unsafe.Pointer(&store[q[4]])
@@ -603,8 +582,7 @@ mainLoop:
 
 			case MSTORE8:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the value, then the offset
 				store := mem.store
@@ -612,8 +590,7 @@ mainLoop:
 					break // the memory grows: the handler's
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				store[q[4]] = byte(q[0])
@@ -623,12 +600,10 @@ mainLoop:
 
 			case GAS:
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				w := (*uint256.Int)(top)
@@ -642,12 +617,10 @@ mainLoop:
 			switch op {
 			case ADD:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -662,12 +635,10 @@ mainLoop:
 
 			case SUB:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -682,12 +653,10 @@ mainLoop:
 
 			case LT:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -703,12 +672,10 @@ mainLoop:
 
 			case GT:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -724,12 +691,10 @@ mainLoop:
 
 			case EQ:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -744,12 +709,10 @@ mainLoop:
 
 			case AND:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -760,12 +723,10 @@ mainLoop:
 
 			case OR:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -776,12 +737,10 @@ mainLoop:
 
 			case XOR:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -792,12 +751,10 @@ mainLoop:
 
 			case MUL, DIV:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastStep
 				q := (*[8]uint64)(unsafe.Add(top, -2*wordBytes)) // the second item, then the top one
@@ -818,12 +775,10 @@ mainLoop:
 
 			case SIGNEXTEND:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastStep
 				top = unsafe.Add(top, -wordBytes)
@@ -854,36 +809,30 @@ mainLoop:
 			case SDIV, MOD, SMOD:
 				// These and BYTE call into uint256: see below.
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastStep
 				slow = slowArith
 
 			case ADDMOD, MULMOD:
 				if uintptr(top)-uintptr(lo) < 3*wordBytes {
-					exit, need = exitUnderflow, 3
-					break mainLoop
+					goto underflow3
 				}
 				if gas < GasMidStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasMidStep
 				slow = slowArith3
 
 			case SLT, SGT:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				top = unsafe.Add(top, -wordBytes)
@@ -905,24 +854,20 @@ mainLoop:
 
 			case BYTE:
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				slow = slowArith
 
 			case ADDRESS, CALLER, CALLVALUE:
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				w := (*uint256.Int)(top)
@@ -945,12 +890,10 @@ mainLoop:
 					break
 				}
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				// The shifts of masks and of selectors, by a count that
@@ -1001,24 +944,20 @@ mainLoop:
 					break
 				}
 				if uintptr(top)-uintptr(lo) < 2*wordBytes {
-					exit, need = exitUnderflow, 2
-					break mainLoop
+					goto underflow2
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				slow = slowArith
 
 			case ISZERO:
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
@@ -1032,12 +971,10 @@ mainLoop:
 
 			case NOT:
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
@@ -1047,8 +984,7 @@ mainLoop:
 
 			case CALLDATALOAD:
 				if top == lo {
-					exit, need = exitUnderflow, 1
-					break mainLoop
+					goto underflow1
 				}
 				w := (*uint256.Int)(unsafe.Add(top, -wordBytes))
 				input := contract.Input
@@ -1056,8 +992,7 @@ mainLoop:
 					break // short of 32 bytes: the handler pads
 				}
 				if gas < GasFastestStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasFastestStep
 				b := unsafe.Pointer(&input[w[0]])
@@ -1070,12 +1005,10 @@ mainLoop:
 					break
 				}
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				w := (*uint256.Int)(top)
@@ -1086,12 +1019,10 @@ mainLoop:
 
 			case CALLDATASIZE:
 				if top == hi {
-					exit = exitOverflow
-					break mainLoop
+					goto overflow
 				}
 				if gas < GasQuickStep {
-					exit = exitOutOfGas
-					break mainLoop
+					goto outOfGas
 				}
 				gas -= GasQuickStep
 				w := (*uint256.Int)(top)
@@ -1152,24 +1083,8 @@ mainLoop:
 				y.Mul(x, y)
 			case DIV:
 				wordDiv(y, x, y)
-			case SDIV:
-				y.SDiv(x, y)
-			case MOD:
-				wordMod(y, x, y)
-			case SMOD:
-				y.SMod(x, y)
-			case BYTE:
-				y.Byte(x)
-			case SAR:
-				if x.GtUint64(256) {
-					if y.Sign() >= 0 {
-						y.Clear()
-					} else {
-						y.SetAllOne()
-					}
-				} else {
-					y.SRsh(y, uint(x.Uint64()))
-				}
+			default:
+				wordArith(op, x, y)
 			}
 
 		case slowArith3:
@@ -1231,22 +1146,75 @@ mainLoop:
 		}
 		ip = unsafe.Add(base, pc)
 	}
+	goto done
+	// Where the opcodes of the loop go when they cannot run: one place for
+	// each reason, which is one statement where they are.
+underflow1:
+	exit, need = exitUnderflow, 1
+	goto done
+underflow2:
+	exit, need = exitUnderflow, 2
+	goto done
+underflow3:
+	exit, need = exitUnderflow, 3
+	goto done
+overflow:
+	exit = exitOverflow
+	goto done
+outOfGas:
+	exit = exitOutOfGas
+	goto done
+invalidJump:
+	exit = exitInvalidJump
+done:
 	// The loop ended on one of its own opcodes.
 	spent := contract.Gas.ExecutionGas - gas
 	contract.Gas.ExecutionGas = gas
 	contract.Gas.UsedExecutionGas += spent
-	sp := int((uintptr(top) - uintptr(lo)) / wordBytes)
+	return nil, exitError(exit, int((uintptr(top)-uintptr(lo))/wordBytes), need)
+}
+
+// exitError returns the error execLocal ends with, on a stack of sp items
+// and for an opcode that needs need of them.
+func exitError(exit, sp, need int) error {
 	switch exit {
 	case exitUnderflow:
-		return nil, &ErrStackUnderflow{stackLen: sp, required: need}
+		return &ErrStackUnderflow{stackLen: sp, required: need}
 	case exitOverflow:
-		return nil, &ErrStackOverflow{stackLen: sp, limit: int(params.StackLimit) - 1}
+		return &ErrStackOverflow{stackLen: sp, limit: int(params.StackLimit) - 1}
 	case exitOutOfGas:
-		return nil, ErrOutOfGas
+		return ErrOutOfGas
 	case exitInvalidJump:
-		return nil, ErrInvalidJump
+		return ErrInvalidJump
 	}
-	return nil, nil
+	return nil
+}
+
+// wordArith is the arithmetic of two operands that execLocal has uint256 do
+// in a function of its own, less MUL and DIV, which it calls itself: y
+// becomes op of x and y, x being the top of the stack. It is a function for
+// the length of execLocal (see there), not for what it does.
+func wordArith(op OpCode, x, y *uint256.Int) {
+	switch op {
+	case SDIV:
+		y.SDiv(x, y)
+	case MOD:
+		wordMod(y, x, y)
+	case SMOD:
+		y.SMod(x, y)
+	case BYTE:
+		y.Byte(x)
+	case SAR:
+		if x.GtUint64(256) {
+			if y.Sign() >= 0 {
+				y.Clear()
+			} else {
+				y.SetAllOne()
+			}
+		} else {
+			y.SRsh(y, uint(x.Uint64()))
+		}
+	}
 }
 
 // execFast is the loop Run takes when nothing observes the execution.
