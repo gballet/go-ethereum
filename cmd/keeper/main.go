@@ -220,10 +220,11 @@ func init() {
 func main() {
 	input := getInput()
 	if len(input) == 0 || input[0] < 0xc0 {
-		output, err := runStatelessGuest(input)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "stateless validation failed: %v\n", err)
-		}
+		// The output is all that the program writes: there are zkVMs whose
+		// public output is what the guest prints, to stdout or to stderr.
+		// What is wrong with an invalid block is for a test to tell, see
+		// TestStatelessFixtures.
+		output, _ := runStatelessGuest(input)
 		writeOutput(output[:])
 		return
 	}
