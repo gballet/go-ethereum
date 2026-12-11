@@ -25,9 +25,10 @@ import (
 // Reader is a wrapper of the underlying database reader. It's not safe
 // for concurrent usage.
 type Reader struct {
-	owner  common.Hash
-	reader database.NodeReader
-	banned map[string]struct{} // Marker to prevent node from being accessed, for tests
+	owner     common.Hash
+	reader    database.NodeReader
+	untrusted bool                // The nodes are of an untrusted database, and checked as they are read
+	banned    map[string]struct{} // Marker to prevent node from being accessed, for tests
 }
 
 // NewReader initializes the trie reader with the given database reader.
@@ -39,7 +40,8 @@ func NewReader(stateRoot, owner common.Hash, db database.NodeDatabase) (*Reader,
 	if err != nil {
 		return nil, &MissingNodeError{Owner: owner, NodeHash: stateRoot, err: err}
 	}
-	return &Reader{owner: owner, reader: reader}, nil
+	_, untrusted := reader.(untrustedReader)
+	return &Reader{owner: owner, reader: reader, untrusted: untrusted}, nil
 }
 
 // newEmptyReader initializes the pure in-memory reader. All read operations

@@ -63,8 +63,9 @@ type Trie struct {
 	prevalueTracer *PrevalueTracer
 
 	// untrusted tells that the nodes come from a database that vouches for
-	// their hashes alone, such as a witness: the shape of each one is checked
-	// when the trie reaches it (see untrusted.go).
+	// their hashes alone, such as a witness. The reader checks the shape of
+	// each one, and the trie what follows an extension node (see
+	// untrusted.go).
 	untrusted bool
 }
 
@@ -104,9 +105,7 @@ func New(id *ID, db database.NodeDatabase) (*Trie, error) {
 		reader:         reader,
 		opTracer:       newOpTracer(),
 		prevalueTracer: NewPrevalueTracer(),
-	}
-	if db, ok := db.(untrustedStore); ok {
-		trie.untrusted = db.Untrusted()
+		untrusted:      reader.untrusted,
 	}
 	if id.Root != (common.Hash{}) && id.Root != types.EmptyRootHash {
 		rootnode, err := trie.resolveAndTrack(id.Root[:], nil)
@@ -811,11 +810,7 @@ func (t *Trie) resolveAndTrack(n hashNode, prefix []byte) (node, error) {
 
 	// The returned node blob won't be changed afterward. No need to
 	// deep-copy the slice.
-	node, err := decodeNodeUnsafe(n, blob)
-	if err != nil || !t.untrusted {
-		return node, err
-	}
-	return node, checkLoaded(node, blob, prefix)
+	return decodeNodeUnsafe(n, blob)
 }
 
 // deletedNodes returns a list of node paths, referring the nodes being deleted

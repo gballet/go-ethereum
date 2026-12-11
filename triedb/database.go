@@ -23,6 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/trie"
 	"github.com/ethereum/go-ethereum/trie/trienode"
 	"github.com/ethereum/go-ethereum/triedb/database"
 	"github.com/ethereum/go-ethereum/triedb/hashdb"
@@ -116,7 +117,11 @@ func NewDatabase(diskdb ethdb.Database, config *Config) *Database {
 // NodeReader returns a reader for accessing trie nodes within the specified state.
 // An error will be returned if the specified state is not available.
 func (db *Database) NodeReader(blockRoot common.Hash) (database.NodeReader, error) {
-	return db.backend.NodeReader(blockRoot)
+	reader, err := db.backend.NodeReader(blockRoot)
+	if err != nil || !db.config.Untrusted {
+		return reader, err
+	}
+	return trie.NewUntrustedReader(reader), nil
 }
 
 // StateReader returns a reader that allows access to the state data associated
@@ -385,12 +390,6 @@ func (db *Database) IndexProgress() (uint64, uint64, error) {
 // IsPBT returns the indicator if the database is holding a partitioned binary tree.
 func (db *Database) IsPBT() bool {
 	return db.config.IsPBT
-}
-
-// Untrusted returns the indicator if the database vouches for the hashes of
-// its nodes alone, and a trie is to check the shape of the ones it reaches.
-func (db *Database) Untrusted() bool {
-	return db.config.Untrusted
 }
 
 // Disk returns the underlying disk database.

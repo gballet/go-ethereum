@@ -26,6 +26,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/trie/trienode"
+	"github.com/ethereum/go-ethereum/triedb/database"
 )
 
 // The nodes below are what a witness could hold of a state trie. A hash
@@ -73,90 +74,97 @@ func untrustedFull(t *testing.T, children map[int]any, value []byte) []byte {
 }
 
 // TestUntrustedNodes checks what is accepted of a node of an untrusted
-// database, and that the check of a node as it is decoded and that of its
-// encoding, which the raw lookup of a zkVM guest makes, agree.
+// database.
 func TestUntrustedNodes(t *testing.T) {
-	// An embedded leaf, at the end of a path of 62 nibbles and one more for
-	// its place in a branch: a nibble and a short value.
-	embedded := func(nibbles int) rlp.RawValue {
+	// A leaf to embed: a path of the given number of nibbles and a value of
+	// the given size.
+	embedded := func(nibbles, size int) rlp.RawValue {
 		path := make([]byte, nibbles, nibbles+1)
-		blob, err := rlp.EncodeToBytes([]any{hexToCompact(append(path, 16)), []byte{1}})
+		blob, err := rlp.EncodeToBytes([]any{hexToCompact(append(path, 16)), bytes.Repeat([]byte{1}, size)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return blob
 	}
-	twoHashes := map[int]any{3: untrustedHash, 9: untrustedHash}
+	var (
+		twoHashes = map[int]any{3: untrustedHash, 9: untrustedHash}
+		// A branch that is 61 nibbles from the root, to embed: two leaves.
+		small = rlp.RawValue(untrustedFull(t, map[int]any{3: embedded(2, 2), 9: embedded(2, 2)}, nil))
+	)
 	tests := []struct {
-		name  string
-		blob  []byte
-		depth int
-		ok    bool
+		name      string
+		blob      []byte
+		depth     int
+		extension bool  // the node is the child of an extension node
+		ok        bool  // the node is valid
+		err       error // what is wrong with it, where that is one of the errors
 	}{
-		{"leaf at the root", untrustedShort(t, 64, true, untrustedValue), 0, true},
-		{"leaf", untrustedShort(t, 60, true, untrustedValue), 4, true},
-		{"leaf short of the key", untrustedShort(t, 59, true, untrustedValue), 4, false},
-		{"leaf beyond the key", untrustedShort(t, 61, true, untrustedValue), 4, false},
-		{"extension", untrustedShort(t, 3, false, untrustedHash), 4, true},
-		{"extension to the last nibble", untrustedShort(t, 59, false, untrustedHash), 4, true},
-		{"extension to the end of the key", untrustedShort(t, 60, false, untrustedHash), 4, false},
-		{"extension without a path", untrustedShort(t, 0, false, untrustedHash), 4, false},
-		{"branch", untrustedFull(t, twoHashes, nil), 4, true},
-		{"branch at the last nibble", untrustedFull(t, twoHashes, nil), 63, true},
-		{"branch below the keys", untrustedFull(t, twoHashes, nil), 64, false},
-		{"branch with a value", untrustedFull(t, twoHashes, []byte{1}), 4, false},
-		{"branch with one child", untrustedFull(t, map[int]any{3: untrustedHash}, nil), 4, false},
-		{"branch without children", untrustedFull(t, nil, nil), 4, false},
-		{"branch with an embedded leaf", untrustedFull(t, map[int]any{3: untrustedHash, 9: embedded(1)}, nil), 62, true},
+		{"leaf at the root", untrustedShort(t, 64, true, untrustedValue), 0, false, true, nil},
+		{"leaf", untrustedShort(t, 60, true, untrustedValue), 4, false, true, nil},
+		{"leaf short of the key", untrustedShort(t, 59, true, untrustedValue), 4, false, false, nil},
+		{"leaf beyond the key", untrustedShort(t, 61, true, untrustedValue), 4, false, false, nil},
+		{"leaf with a list for a value", untrustedShort(t, 60, true, []any{untrustedValue}), 4, false, false, errLeafValue},
+		{"leaf under an extension", untrustedShort(t, 60, true, untrustedValue), 4, true, false, errExtensionChild},
+		{"extension", untrustedShort(t, 3, false, untrustedHash), 4, false, true, nil},
+		{"extension to the last nibble", untrustedShort(t, 59, false, untrustedHash), 4, false, true, nil},
+		{"extension to the end of the key", untrustedShort(t, 60, false, untrustedHash), 4, false, false, errPathBeyondLeaves},
+		{"extension without a path", untrustedShort(t, 0, false, untrustedHash), 4, false, false, errEmptyExtension},
+		{"extension to nothing", untrustedShort(t, 59, false, []byte{}), 4, false, false, errExtensionChild},
+		{"extension under an extension", untrustedShort(t, 3, false, untrustedHash), 4, true, false, errExtensionChild},
+		{"extension to an embedded branch", untrustedShort(t, 5, false, small), 56, false, true, nil},
+		{"extension to a misplaced embedded branch", untrustedShort(t, 5, false, small), 55, false, false, nil},
+		{"extension to an embedded leaf", untrustedShort(t, 5, false, embedded(3, 24)), 56, false, false, errExtensionChild},
+		{"branch", untrustedFull(t, twoHashes, nil), 4, false, true, nil},
+		{"branch under an extension", untrustedFull(t, twoHashes, nil), 4, true, true, nil},
+		{"branch at the last nibble", untrustedFull(t, twoHashes, nil), 63, false, true, nil},
+		{"branch below the keys", untrustedFull(t, twoHashes, nil), 64, false, false, errPathBeyondLeaves},
+		{"branch with a value", untrustedFull(t, twoHashes, []byte{1}), 4, false, false, errBranchValue},
+		{"branch with one child", untrustedFull(t, map[int]any{3: untrustedHash}, nil), 4, false, false, errBranchChildren},
+		{"branch without children", untrustedFull(t, nil, nil), 4, false, false, errBranchChildren},
+		{"branch with an embedded leaf", untrustedFull(t, map[int]any{3: untrustedHash, 9: embedded(1, 1)}, nil), 62, false, true, nil},
+		{"branch with a misplaced embedded leaf", untrustedFull(t, map[int]any{3: untrustedHash, 9: embedded(1, 1)}, nil), 61, false, false, nil},
+		{"branch with an embedded extension", untrustedFull(t, map[int]any{3: untrustedHash, 9: rlp.RawValue(untrustedShort(t, 1, false, []byte{1}))}, nil), 4, false, false, errExtensionChild},
 	}
 	for _, tt := range tests {
-		node, err := decodeNode(crypto.Keccak256(tt.blob), tt.blob)
-		if err != nil {
-			t.Fatalf("%s: %v", tt.name, err)
+		// The size of a node is not what these are about.
+		err := checkRaw(tt.blob, tt.depth, tt.extension, len(tt.blob) >= common.HashLength)
+		if (err == nil) != tt.ok || (tt.err != nil && err != tt.err) {
+			t.Errorf("%s: error %v, valid %t, want error %v", tt.name, err, tt.ok, tt.err)
 		}
-		path := make([]byte, tt.depth)
-		if err := checkLoaded(node, tt.blob, path); (err == nil) != tt.ok {
-			t.Errorf("%s: decoded node: error %v, valid %t", tt.name, err, tt.ok)
-		}
-		elems, _, _ := rlp.SplitList(tt.blob)
-		if _, isFull := node.(*fullNode); isFull {
-			err = checkRawFull(elems, tt.depth)
-		} else {
-			_, compact, _, _ := rlp.Split(elems)
-			err = checkRawShort(compact, tt.depth)
-		}
-		if (err == nil) != tt.ok {
-			t.Errorf("%s: encoded node: error %v, valid %t", tt.name, err, tt.ok)
+		// What is valid is a node to the decoder as well.
+		if _, err := decodeNode(crypto.Keccak256(tt.blob), tt.blob); tt.ok && err != nil {
+			t.Errorf("%s: %v", tt.name, err)
 		}
 	}
 	// A node that is shorter than a hash is embedded in its parent: only the
 	// root, which nothing embeds, is referred to by hash whatever its size.
-	short := untrustedFull(t, map[int]any{3: embedded(1), 9: embedded(1)}, nil)
-	node, err := decodeNode(crypto.Keccak256(short), short)
-	if err != nil {
-		t.Fatal(err)
+	if len(small) >= common.HashLength {
+		t.Fatalf("node of %d bytes", len(small))
 	}
-	if len(short) >= common.HashLength {
-		t.Fatalf("node of %d bytes", len(short))
+	if err := checkRaw(small, 61, false, false); err != nil {
+		t.Errorf("embedded node: %v", err)
 	}
-	if err := checkNode(node, 62); err != nil {
-		t.Errorf("short node: %v", err)
-	}
-	if err := checkLoaded(node, short, make([]byte, 62)); err != errShortHashedNode {
+	if err := checkRaw(small, 61, false, true); err != errShortHashedNode {
 		t.Errorf("short node referred to by hash: %v", err)
 	}
-	if err := checkLoaded(node, short, nil); err == nil || err == errShortHashedNode {
+	if err := checkRaw(small, 0, false, true); err == nil || err == errShortHashedNode {
 		t.Errorf("short node as the root: %v", err)
 	}
 }
 
-// untrustedDB is a node database that holds the nodes of a trie and says
-// that they are not to be trusted.
+// untrustedDB is a node database that holds the nodes of a trie and does
+// not vouch for them.
 type untrustedDB struct {
 	*testDb
 }
 
-func (untrustedDB) Untrusted() bool { return true }
+func (db untrustedDB) NodeReader(root common.Hash) (database.NodeReader, error) {
+	reader, err := db.testDb.NodeReader(root)
+	if err != nil {
+		return nil, err
+	}
+	return NewUntrustedReader(reader), nil
+}
 
 // TestUntrustedTrie checks that a trie on an untrusted database reads and
 // writes a well-formed trie as any other does, and that it does not let an
