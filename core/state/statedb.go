@@ -149,6 +149,15 @@ type StateDB struct {
 	// Transient storage
 	transientStorage transientStorage
 
+	// The codes that the block has written so far, by their hash, which is
+	// what a code is read by: a code that one account was given is there
+	// for the read of any other account that has it. A block's witness lacks
+	// the codes that the block writes before it reads them, and a database
+	// has them only once the block is committed.
+	//
+	// A write that is reverted is forgotten. One that is written over is not.
+	codes map[common.Hash][]byte
+
 	// Journal of state modifications. This is the backbone of
 	// Snapshot and RevertToSnapshot.
 	journal *journal
@@ -404,6 +413,21 @@ func (s *StateDB) GetCodeSize(addr common.Address) int {
 		return stateObject.CodeSize()
 	}
 	return 0
+}
+
+// codeWritten records that an account was given the code with the given hash.
+func (s *StateDB) codeWritten(hash common.Hash, code []byte) {
+	if len(code) == 0 {
+		return
+	}
+	if _, ok := s.codes[hash]; ok {
+		return
+	}
+	if s.codes == nil {
+		s.codes = make(map[common.Hash][]byte)
+	}
+	s.codes[hash] = code
+	s.journal.codeWritten(hash)
 }
 
 func (s *StateDB) GetCodeHash(addr common.Address) common.Hash {
@@ -733,6 +757,7 @@ func (s *StateDB) Copy() *StateDB {
 		logs:                 make(map[common.Hash][]*types.Log, len(s.logs)),
 		logSize:              s.logSize,
 		preimages:            maps.Clone(s.preimages),
+		codes:                maps.Clone(s.codes),
 
 		// Do we need to copy the access list and transient storage?
 		// In practice: No. At the start of a transaction, these two lists are empty.
