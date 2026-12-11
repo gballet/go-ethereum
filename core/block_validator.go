@@ -61,10 +61,27 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 
 	// Header validity is known at this point. Here we verify that uncles, transactions
 	// and withdrawals given in the block body match the header.
-	header := block.Header()
 	if err := v.bc.engine.VerifyUncles(v.bc, block); err != nil {
 		return err
 	}
+	if err := validateBody(v.config, block); err != nil {
+		return err
+	}
+	// Ancestor block must be known.
+	if !v.bc.HasBlockAndState(block.ParentHash(), block.NumberU64()-1) {
+		if !v.bc.HasBlock(block.ParentHash(), block.NumberU64()-1) {
+			return consensus.ErrUnknownAncestor
+		}
+		return consensus.ErrPrunedAncestor
+	}
+	return nil
+}
+
+// validateBody verifies that the uncles, transactions, withdrawals and access
+// list of a block match its header: the part of ValidateBody that needs the
+// block alone, and no chain.
+func validateBody(config *params.ChainConfig, block *types.Block) error {
+	header := block.Header()
 	if hash := types.CalcUncleHash(block.Uncles()); hash != header.UncleHash {
 		return fmt.Errorf("uncle root hash mismatch (header value %x, calculated %x)", header.UncleHash, hash)
 	}
@@ -114,7 +131,7 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 
 	// Block access list hash must be present in header after the
 	// Amsterdam hard fork.
-	if v.config.IsAmsterdam(block.Number(), block.Time()) {
+	if config.IsAmsterdam(block.Number(), block.Time()) {
 		if block.Header().BlockAccessListHash == nil {
 			return errors.New("block access list hash not set in header")
 		}
@@ -132,14 +149,6 @@ func (v *BlockValidator) ValidateBody(block *types.Block) error {
 		}
 	} else if block.Header().BlockAccessListHash != nil || block.AccessList() != nil {
 		return errors.New("block had access list before Amsterdam")
-	}
-
-	// Ancestor block must be known.
-	if !v.bc.HasBlockAndState(block.ParentHash(), block.NumberU64()-1) {
-		if !v.bc.HasBlock(block.ParentHash(), block.NumberU64()-1) {
-			return consensus.ErrUnknownAncestor
-		}
-		return consensus.ErrPrunedAncestor
 	}
 	return nil
 }

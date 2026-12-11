@@ -68,10 +68,17 @@ var (
 // runsNatively reports whether a system call to addr, expected to hold the
 // code with the given hash, is to be replaced by its effect on the state.
 func runsNatively(evm *vm.EVM, addr common.Address, codeHash common.Hash) bool {
-	return nativeSystemContracts &&
-		evm.Config.Tracer == nil &&
-		evm.StateDB.Witness() == nil &&
-		evm.StateDB.GetCodeHash(addr) == codeHash
+	if !nativeSystemContracts ||
+		evm.Config.Tracer != nil ||
+		evm.StateDB.Witness() != nil ||
+		evm.StateDB.GetCodeHash(addr) != codeHash {
+		return false
+	}
+	// The code is not run, but the call is a call to it all the same: a
+	// state that lacks it, as that of a witness can, lacks what the block
+	// needs. Asking for its size finds that out.
+	evm.StateDB.GetCodeSize(addr)
+	return true
 }
 
 // slotKey returns the key of a storage slot numbered below 2^64.

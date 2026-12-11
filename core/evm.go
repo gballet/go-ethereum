@@ -96,6 +96,10 @@ func NewEVMTxContext(msg *Message) vm.TxContext {
 
 // GetHashFn returns a GetHashFunc which retrieves header hashes by number
 func GetHashFn(ref *types.Header, chain ChainContext) func(n uint64) common.Hash {
+	// A chain that is made of a witness has its own demands.
+	if chain, ok := chain.(*statelessChain); ok {
+		return chain.getHashFn(ref)
+	}
 	// Cache will initially contain [refHash.parent],
 	// Then fill up with [refHash.p, refHash.pp, refHash.ppp, ...]
 	var cache []common.Hash
