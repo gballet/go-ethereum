@@ -27,22 +27,27 @@ import (
 // maxPayload bounds the buffer a payload's header can ask for.
 const maxPayload = 1 << 30
 
-// getInput reads the RLP-encoded Payload from stdin.
+// getInput reads the input from stdin.
 //
-// The payload is one RLP list, so its first bytes give its size and the buffer
-// is allocated once, at that size. A buffer that grows, as io.ReadAll's does,
-// copies the payload so far at every doubling, and one large enough for any
-// payload costs a zkVM more to allocate than a small payload to decode.
+// An RLP-encoded Payload is one RLP list, so its first bytes give its size
+// and the buffer is allocated once, at that size. A buffer that grows, as
+// io.ReadAll's does, copies the payload so far at every doubling, and one
+// large enough for any payload costs a zkVM more to allocate than a small
+// payload to decode. Nothing in a stateless input tells its size: it is read
+// to the end of stdin.
 func getInput() []byte {
 	var header [9]byte // the tag and up to 8 bytes of length
 	n, err := io.ReadFull(os.Stdin, header[:])
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		readFailed(err)
 	}
+	if n == 0 || header[0] < 0xc0 {
+		return readAll(header[:n])
+	}
 	size, ok := listSize(header[:n])
 	if !ok || size < uint64(n) {
-		// Not a list, or one that ends within these bytes: what follows
-		// it, if anything, is not part of the payload.
+		// A list that ends within these bytes: what follows it, if
+		// anything, is not part of the payload.
 		return header[:n]
 	}
 	if size > maxPayload {
@@ -55,6 +60,34 @@ func getInput() []byte {
 		readFailed(err)
 	}
 	return data[:n+m] // short if the input is: the decoder reports it
+}
+
+// readAll returns start and what stdin still has, in a buffer that doubles
+// when it is full.
+func readAll(start []byte) []byte {
+	data := make([]byte, len(start), 1<<16)
+	copy(data, start)
+	for {
+		if len(data) == cap(data) {
+			grown := make([]byte, len(data), 2*cap(data))
+			copy(grown, data)
+			data = grown
+		}
+		n, err := os.Stdin.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data
+		}
+		if err != nil {
+			readFailed(err)
+		}
+	}
+}
+
+// writeOutput writes the program's public output: for a wasm module on ZisK,
+// what it writes to stdout.
+func writeOutput(data []byte) {
+	os.Stdout.Write(data)
 }
 
 // listSize returns the encoded size of the RLP list that b starts with, from

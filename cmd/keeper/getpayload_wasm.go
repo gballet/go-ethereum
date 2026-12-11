@@ -20,6 +20,7 @@
 package main
 
 import (
+	"os"
 	"unsafe"
 )
 
@@ -33,4 +34,10 @@ func getInput() []byte {
 	data := make([]byte, hintLen())
 	hintRead(unsafe.Pointer(&data[0]))
 	return data
+}
+
+// writeOutput writes the output of the program to stdout: the host has no
+// other place for it.
+func writeOutput(data []byte) {
+	os.Stdout.Write(data)
 }

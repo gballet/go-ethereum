@@ -204,8 +204,29 @@ func init() {
 	debug.SetGCPercent(-1) // Disable garbage collection
 }
 
+// main validates the block that the input describes. There are two kinds of
+// input:
+//
+//   - a stateless input as the execution specifications define it for
+//     EIP-8025: a schema identifier, then a payload request and its witness
+//     in SSZ (see decodeStatelessInput). The program writes the result that
+//     the specifications define as its output, whether the payload is valid
+//     or not, and ends normally.
+//   - the RLP encoding of a Payload: the chain, a block and its witness. The
+//     program ends normally if the block is valid, and with a status that
+//     says what is wrong if it is not. It has no output.
+//
+// An RLP list starts with a byte that no schema identifier starts with.
 func main() {
 	input := getInput()
+	if len(input) == 0 || input[0] < 0xc0 {
+		output, err := runStatelessGuest(input)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "stateless validation failed: %v\n", err)
+		}
+		writeOutput(output[:])
+		return
+	}
 	payload, err := decodePayload(input)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to decode the payload: %v\n", err)

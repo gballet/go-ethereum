@@ -25,3 +25,8 @@ package main
 func getInput() []byte {
 	panic("stub")
 }
+
+// writeOutput is the stub of the function that writes the program's output.
+func writeOutput(data []byte) {
+	panic("stub")
+}

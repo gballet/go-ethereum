@@ -29,3 +29,9 @@ func getInput() []byte {
 	input := zkruntime.Read[[]byte]()
 	return input
 }
+
+// writeOutput commits to the output of the program: it becomes part of the
+// public values of the execution.
+func writeOutput(data []byte) {
+	zkruntime.Commit(data)
+}
