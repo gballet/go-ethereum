@@ -55,6 +55,12 @@ Six blocks of that release, in three files, have another output than expected: t
 
 As a guest, give the zkVM an input of those bytes and compare its public output: for ZisK, the input file is the bytes after their length as a little-endian `uint64`, padded with zeros to a multiple of 8, and the output is the first 43 bytes of the public values.
 
+Built without a tag, the keeper is a program for the machine it is built on: it reads either input from stdin and writes the output to stdout.
+
+```bash
+go build . && ./keeper < input.ssz | xxd
+```
+
 ## Building Keeper
 
 The keeper uses build tags to compile platform-specific input methods and chain configurations:
