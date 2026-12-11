@@ -45,6 +45,7 @@ func (t *Trie) Lookup(key []byte) ([]byte, error) {
 
 // lookup walks the resolved nodes from n, then the raw ones.
 func (t *Trie) lookup(n node, key []byte, pos int) ([]byte, error) {
+	extension := false // the node walked last is one
 	for {
 		switch cur := n.(type) {
 		case nil:
@@ -56,16 +57,16 @@ func (t *Trie) lookup(n node, key []byte, pos int) ([]byte, error) {
 				return nil, nil
 			}
 			pos += len(cur.Key)
-			n = cur.Val
+			n, extension = cur.Val, true
 		case *fullNode:
-			n = cur.Children[key[pos]]
+			n, extension = cur.Children[key[pos]], false
 			pos++
 		case hashNode:
 			blob, err := t.readRaw(cur, key[:pos])
 			if err != nil {
 				return nil, err
 			}
-			return t.lookupRaw(blob, key, pos)
+			return t.lookupRaw(blob, key, pos, extension)
 		default:
 			panic(fmt.Sprintf("%T: invalid node: %v", n, n))
 		}
@@ -84,9 +85,17 @@ func (t *Trie) readRaw(hash hashNode, path []byte) ([]byte, error) {
 }
 
 // lookupRaw walks the key from the node blob at key[:pos], through the blobs
-// the reader returns and the nodes embedded in them.
-func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
+// the reader returns and the nodes embedded in them. The blob was read by its
+// hash, which extension tells to be the child of an extension node.
+//
+// The nodes of an untrusted database are checked as the walk comes to them,
+// for what checkLoaded checks of a node that the trie resolves.
+func (t *Trie) lookupRaw(blob []byte, key []byte, pos int, extension bool) ([]byte, error) {
+	hashed := true // blob was read by its hash, and is not embedded in its parent
 	for {
+		if t.untrusted && hashed && pos > 0 && len(blob) < hashLen {
+			return nil, errShortHashedNode
+		}
 		elems, _, err := rlp.SplitList(blob)
 		if err != nil {
 			return nil, fmt.Errorf("invalid node at path %x: %v", key[:pos], err)
@@ -108,6 +117,15 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 			if kind == rlp.List {
 				return nil, fmt.Errorf("invalid short node key at path %x", key[:pos])
 			}
+			if t.untrusted {
+				if extension {
+					return nil, errExtensionChild
+				}
+				if err := checkRawShort(first, pos); err != nil {
+					return nil, err
+				}
+			}
+			extension = true
 			n, leaf, ok := matchCompact(first, key[pos:])
 			if !ok {
 				return nil, nil
@@ -124,6 +142,12 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 		} else {
 			// Full node: the child at the key's next nibble, or the value at
 			// the end of the key (slot 16).
+			if t.untrusted {
+				if err := checkRawFull(elems, pos); err != nil {
+					return nil, err
+				}
+			}
+			extension = false
 			// The children before it are skipped by an offset, not by
 			// slicing: three words to bring up to date for each otherwise.
 			i := int(key[pos])
@@ -159,6 +183,7 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 			if blob, err = t.readRaw(hashNode(child[1:1+hashLen]), key[:pos]); err != nil {
 				return nil, err
 			}
+			hashed = true
 			continue
 		}
 		kind, content, after, err := rlp.Split(child)
@@ -168,13 +193,14 @@ func (t *Trie) lookupRaw(blob []byte, key []byte, pos int) ([]byte, error) {
 		switch {
 		case kind == rlp.List:
 			// An embedded node: walked in place.
-			blob = child[:len(child)-len(after)]
+			blob, hashed = child[:len(child)-len(after)], false
 		case len(content) == 0:
 			return nil, nil
 		case len(content) == hashLen:
 			if blob, err = t.readRaw(hashNode(content), key[:pos]); err != nil {
 				return nil, err
 			}
+			hashed = true
 		default:
 			return nil, fmt.Errorf("invalid child reference at path %x: %d bytes", key[:pos], len(content))
 		}
