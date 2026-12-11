@@ -17,7 +17,20 @@ The keeper executes the block statelessly and validates that the computed state 
 
 ### The stateless input of the execution specifications (EIP-8025)
 
-The input that the zkEVM tests of [ethereum/execution-specs](https://github.com/ethereum/execution-specs) give a guest, and the provers that follow them: the identifier of a schema in 2 bytes, big endian, then the SSZ encoding of a `StatelessInput`, which is the request of an `engine_newPayload` call (the execution payload, the versioned hashes, the parent beacon block root, the execution requests), the witness (state trie nodes, codes, ancestor headers) and the chain identifier. The one schema there is, `0x1501`, is that of Amsterdam: the block is validated under the rules of that fork, for whatever chain identifier the input holds. The first byte of an RLP payload is that of a list, `0xc0` or more.
+The input that the zkEVM tests of [ethereum/execution-specs](https://github.com/ethereum/execution-specs) give a guest, and the provers that follow them: the identifier of a schema in 2 bytes, then the SSZ encoding of a `StatelessInput`, which is the request of an `engine_newPayload` call (the execution payload, the versioned hashes, the parent beacon block root, the execution requests), the witness (state trie nodes, codes, ancestor headers) and the chain identifier. The identifier is the number of a fork and the revision of its schema, `0x1501` for Amsterdam: the block is validated under the rules of that fork, active from the first block on, for whatever chain identifier the input holds. The first byte of an RLP payload is that of a list, `0xc0` or more.
+
+The specifications have the schema of Amsterdam and no other. The guests of the other execution clients ([eth-act/ere-guests](https://github.com/eth-act/ere-guests)) also take a block of an earlier fork, under the number of that fork and with the payload and the requests that `engine_newPayload` has for it. The keeper takes those of the forks from Prague on, which is what a block of mainnet is of today:
+
+| Schema | Fork | Payload and requests |
+|---|---|---|
+| `0x1101`, `0x1201`, `0x1301`, `0x1401` | Prague, Osaka, BPO1, BPO2 | the payload of Deneb, the three lists of requests of Electra |
+| `0x1501` | Amsterdam | with the block access list and the slot number, and the two lists of requests of the builders |
+
+`internal/payload2stateless` makes that input out of the RLP payloads that `cmd/fetchpayload` writes, so that the keeper and the other guests can be given the same block and the same witness (`-zisk` for the file that ZisK takes, see below):
+
+```bash
+go run ./internal/payload2stateless -zisk payload.rlp   # writes payload.bin
+```
 
 The keeper validates the whole request, as a node does that is given it by its consensus client, with the witness for a chain and a state. The witness is not trusted: what the block reads must be in it, and the trie nodes on the way must be those of a state trie. The output is the 43 bytes of a `StatelessValidationResult`, written where the zkVM has its public output:
 

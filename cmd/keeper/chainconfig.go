@@ -38,14 +38,20 @@ func getChainConfig(chainID uint64) (*params.ChainConfig, error) {
 	}
 }
 
-// amsterdamChainConfig returns the configuration that a stateless input of
-// the Amsterdam schema is validated with. The schema is that of the fork, and
-// the input says nothing of the chain but its identifier: the forks up to
-// Amsterdam are all active, from the first block on.
-func amsterdamChainConfig(chainID uint64) *params.ChainConfig {
+// statelessChainConfig returns the configuration that a stateless input of
+// the schema of the given fork is validated with. The schema is that of the
+// fork, and the input says nothing of the chain but its identifier: the forks
+// up to that one are all active, from the first block on, and no other is.
+func statelessChainConfig(fork byte, chainID uint64) *params.ChainConfig {
 	var (
 		zero = new(big.Int)
 		time = new(uint64)
+		from = func(first byte) *uint64 {
+			if fork < first {
+				return nil
+			}
+			return time
+		}
 	)
 	return &params.ChainConfig{
 		ChainID:                 new(big.Int).SetUint64(chainID),
@@ -67,10 +73,10 @@ func amsterdamChainConfig(chainID uint64) *params.ChainConfig {
 		ShanghaiTime:            time,
 		CancunTime:              time,
 		PragueTime:              time,
-		OsakaTime:               time,
-		BPO1Time:                time,
-		BPO2Time:                time,
-		AmsterdamTime:           time,
+		OsakaTime:               from(forkOsaka),
+		BPO1Time:                from(forkBPO1),
+		BPO2Time:                from(forkBPO2),
+		AmsterdamTime:           from(forkAmsterdam),
 		DepositContractAddress:  params.MainnetChainConfig.DepositContractAddress,
 		BlobScheduleConfig: &params.BlobScheduleConfig{
 			Cancun: params.DefaultCancunBlobConfig,
