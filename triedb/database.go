@@ -33,6 +33,7 @@ import (
 type Config struct {
 	Preimages bool           // Flag whether the preimage of node key is recorded
 	IsPBT     bool           // Flag whether the db is holding an EIP-8297 partitioned binary tree
+	Untrusted bool           // Flag whether the nodes are of a witness: a trie checks the shape of those it reaches
 	HashDB    *hashdb.Config // Configs for hash-based scheme
 	PathDB    *pathdb.Config // Configs for experimental path-based scheme
 }
@@ -384,6 +385,12 @@ func (db *Database) IndexProgress() (uint64, uint64, error) {
 // IsPBT returns the indicator if the database is holding a partitioned binary tree.
 func (db *Database) IsPBT() bool {
 	return db.config.IsPBT
+}
+
+// Untrusted returns the indicator if the database vouches for the hashes of
+// its nodes alone, and a trie is to check the shape of the ones it reaches.
+func (db *Database) Untrusted() bool {
+	return db.config.Untrusted
 }
 
 // Disk returns the underlying disk database.

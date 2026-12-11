@@ -61,6 +61,11 @@ type Trie struct {
 	// Various tracers for capturing the modifications to trie
 	opTracer       *opTracer
 	prevalueTracer *PrevalueTracer
+
+	// untrusted tells that the nodes come from a database that vouches for
+	// their hashes alone, such as a witness: the shape of each one is checked
+	// when the trie reaches it (see untrusted.go).
+	untrusted bool
 }
 
 // newFlag returns the cache flag value for a newly created node.
@@ -79,6 +84,7 @@ func (t *Trie) Copy() *Trie {
 		reader:         t.reader,
 		opTracer:       t.opTracer.copy(),
 		prevalueTracer: t.prevalueTracer.Copy(),
+		untrusted:      t.untrusted,
 	}
 }
 
@@ -98,6 +104,9 @@ func New(id *ID, db database.NodeDatabase) (*Trie, error) {
 		reader:         reader,
 		opTracer:       newOpTracer(),
 		prevalueTracer: NewPrevalueTracer(),
+	}
+	if db, ok := db.(untrustedStore); ok {
+		trie.untrusted = db.Untrusted()
 	}
 	if id.Root != (common.Hash{}) && id.Root != types.EmptyRootHash {
 		rootnode, err := trie.resolveAndTrack(id.Root[:], nil)
@@ -200,6 +209,11 @@ func (t *Trie) get(origNode node, key []byte, pos int) (value []byte, newnode no
 		if !bytes.HasPrefix(key[pos:], n.Key) {
 			// key not found in trie
 			return nil, n, false, nil
+		}
+		if t.untrusted {
+			if err := t.checkExtension(n, key[:pos+len(n.Key)]); err != nil {
+				return nil, n, false, err
+			}
 		}
 		value, newnode, didResolve, err = t.get(n.Val, key, pos+len(n.Key))
 		if err == nil && didResolve {
@@ -422,6 +436,11 @@ func (t *Trie) insert(n node, prefix, key []byte, value node) (bool, node, error
 		// If the whole key matches, keep this short node as is
 		// and only update the value.
 		if matchlen == len(n.Key) {
+			if t.untrusted {
+				if err := t.checkExtension(n, append(prefix, key[:matchlen]...)); err != nil {
+					return false, n, err
+				}
+			}
 			dirty, nn, err := t.insert(n.Val, append(prefix, key[:matchlen]...), key[matchlen:], value)
 			if !dirty || err != nil {
 				return false, n, err
@@ -626,6 +645,11 @@ func (t *Trie) delete(n node, prefix, key []byte) (bool, node, error) {
 		// from the subtrie. Child can never be nil here since the
 		// subtrie must contain at least two other values with keys
 		// longer than n.Key.
+		if t.untrusted {
+			if err := t.checkExtension(n, append(prefix, key[:len(n.Key)]...)); err != nil {
+				return false, n, err
+			}
+		}
 		dirty, child, err := t.delete(n.Val, append(prefix, key[:len(n.Key)]...), key[len(n.Key):])
 		if !dirty || err != nil {
 			return false, n, err
@@ -787,7 +811,11 @@ func (t *Trie) resolveAndTrack(n hashNode, prefix []byte) (node, error) {
 
 	// The returned node blob won't be changed afterward. No need to
 	// deep-copy the slice.
-	return decodeNodeUnsafe(n, blob)
+	node, err := decodeNodeUnsafe(n, blob)
+	if err != nil || !t.untrusted {
+		return node, err
+	}
+	return node, checkLoaded(node, blob, prefix)
 }
 
 // deletedNodes returns a list of node paths, referring the nodes being deleted
