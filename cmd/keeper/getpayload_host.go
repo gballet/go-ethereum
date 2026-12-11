@@ -19,14 +19,25 @@
 
 package main
 
-// getInput is a stub implementation for when no platform-specific build tags are set.
-// This allows golangci-lint to typecheck the code without errors.
-// The actual implementations are provided in platform-specific files.
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+// getInput is the input of the keeper when no platform-specific build tag is
+// set, which is when it is built as a program for the machine it is built
+// on: what it reads from stdin.
 func getInput() []byte {
-	panic("stub")
+	input, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "reading the input:", err)
+		os.Exit(14)
+	}
+	return input
 }
 
-// writeOutput is the stub of the function that writes the program's output.
+// writeOutput writes the output of the program to stdout.
 func writeOutput(data []byte) {
-	panic("stub")
+	os.Stdout.Write(data)
 }
