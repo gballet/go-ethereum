@@ -553,13 +553,19 @@ func (s *stateObject) Code() []byte {
 	if bytes.Equal(s.CodeHash(), types.EmptyCodeHash.Bytes()) {
 		return nil
 	}
+	// A code that the block wrote, for whatever account, needs no reading.
+	hash := common.BytesToHash(s.CodeHash())
+	if code, ok := s.db.codes[hash]; ok {
+		s.code = code
+		return code
+	}
 	defer func(start time.Time) {
 		s.db.CodeLoaded += 1
 		s.db.CodeReads += time.Since(start)
 		s.db.CodeLoadBytes += len(s.code)
 	}(time.Now())
 
-	code := s.db.reader.Code(s.address, common.BytesToHash(s.CodeHash()))
+	code := s.db.reader.Code(s.address, hash)
 	if len(code) == 0 {
 		s.db.setError(fmt.Errorf("code is not found %x", s.CodeHash()))
 	}
@@ -577,12 +583,16 @@ func (s *stateObject) CodeSize() int {
 	if bytes.Equal(s.CodeHash(), types.EmptyCodeHash.Bytes()) {
 		return 0
 	}
+	hash := common.BytesToHash(s.CodeHash())
+	if code, ok := s.db.codes[hash]; ok {
+		return len(code)
+	}
 	defer func(start time.Time) {
 		s.db.CodeLoaded += 1
 		s.db.CodeReads += time.Since(start)
 	}(time.Now())
 
-	size := s.db.reader.CodeSize(s.address, common.BytesToHash(s.CodeHash()))
+	size := s.db.reader.CodeSize(s.address, hash)
 	if size == 0 {
 		s.db.setError(fmt.Errorf("code is not found %x", s.CodeHash()))
 	}
@@ -592,6 +602,7 @@ func (s *stateObject) CodeSize() int {
 func (s *stateObject) SetCode(codeHash common.Hash, code []byte) (prev []byte) {
 	prev = slices.Clone(s.code)
 	s.db.journal.setCode(s.address, prev)
+	s.db.codeWritten(codeHash, code)
 	s.setCode(codeHash, code)
 	return prev
 }

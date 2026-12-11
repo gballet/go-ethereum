@@ -362,6 +362,12 @@ func (j *journal) setCode(address common.Address, prevCode []byte) {
 	})
 }
 
+// codeWritten journals that the block now knows the code with the given hash
+// from a write (see StateDB.codes).
+func (j *journal) codeWritten(hash common.Hash) {
+	j.append(codeWrite{hash: hash})
+}
+
 func (j *journal) nonceChange(address common.Address, prev uint64) {
 	j.stashNonce(address, prev)
 	j.append(nonceChange{
@@ -434,6 +440,9 @@ type (
 	codeChange struct {
 		account  common.Address
 		prevCode []byte
+	}
+	codeWrite struct {
+		hash common.Hash
 	}
 
 	// Changes to other state values.
@@ -566,6 +575,18 @@ func (ch codeChange) copy() journalEntry {
 		account:  ch.account,
 		prevCode: ch.prevCode,
 	}
+}
+
+func (ch codeWrite) revert(s *StateDB) {
+	delete(s.codes, ch.hash)
+}
+
+func (ch codeWrite) mutation() (common.Address, journalMutationKind, bool) {
+	return common.Address{}, journalMutationKindNone, false
+}
+
+func (ch codeWrite) copy() journalEntry {
+	return codeWrite{hash: ch.hash}
 }
 
 func (ch storageChange) revert(s *StateDB) {
