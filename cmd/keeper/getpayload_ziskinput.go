@@ -24,8 +24,13 @@ package main
 
 import "github.com/0xPolygonHermez/zisk/ziskasm/lang/go"
 
-// getInput returns the RLP-encoded payload: the input of the ZisK zkVM, which
-// is mapped in memory. It is not copied.
+// getInput returns the input of the ZisK zkVM, which is mapped in memory. It
+// is not copied.
 func getInput() []byte {
 	return zkvm.ReadInput()
+}
+
+// writeOutput writes the program's public output.
+func writeOutput(data []byte) {
+	zkvm.WriteOutput(data)
 }

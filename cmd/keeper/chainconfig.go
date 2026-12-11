@@ -18,6 +18,7 @@ package main
 
 import (
 	"fmt"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/params"
 )
@@ -34,5 +35,48 @@ func getChainConfig(chainID uint64) (*params.ChainConfig, error) {
 		return params.HoodiChainConfig, nil
 	default:
 		return nil, fmt.Errorf("unsupported chain ID: %d", chainID)
+	}
+}
+
+// amsterdamChainConfig returns the configuration that a stateless input of
+// the Amsterdam schema is validated with. The schema is that of the fork, and
+// the input says nothing of the chain but its identifier: the forks up to
+// Amsterdam are all active, from the first block on.
+func amsterdamChainConfig(chainID uint64) *params.ChainConfig {
+	var (
+		zero = new(big.Int)
+		time = new(uint64)
+	)
+	return &params.ChainConfig{
+		ChainID:                 new(big.Int).SetUint64(chainID),
+		HomesteadBlock:          zero,
+		EIP150Block:             zero,
+		EIP155Block:             zero,
+		EIP158Block:             zero,
+		ByzantiumBlock:          zero,
+		ConstantinopleBlock:     zero,
+		PetersburgBlock:         zero,
+		IstanbulBlock:           zero,
+		MuirGlacierBlock:        zero,
+		BerlinBlock:             zero,
+		LondonBlock:             zero,
+		ArrowGlacierBlock:       zero,
+		GrayGlacierBlock:        zero,
+		MergeNetsplitBlock:      zero,
+		TerminalTotalDifficulty: zero,
+		ShanghaiTime:            time,
+		CancunTime:              time,
+		PragueTime:              time,
+		OsakaTime:               time,
+		BPO1Time:                time,
+		BPO2Time:                time,
+		AmsterdamTime:           time,
+		DepositContractAddress:  params.MainnetChainConfig.DepositContractAddress,
+		BlobScheduleConfig: &params.BlobScheduleConfig{
+			Cancun: params.DefaultCancunBlobConfig,
+			Prague: params.DefaultPragueBlobConfig,
+			BPO1:   params.DefaultBPO1BlobConfig,
+			BPO2:   params.DefaultBPO2BlobConfig,
+		},
 	}
 }

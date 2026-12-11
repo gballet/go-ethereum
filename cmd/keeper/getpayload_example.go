@@ -21,6 +21,7 @@ package main
 
 import (
 	_ "embed"
+	"os"
 )
 
 // payloadRlp is the RLP-encoded Payload of Hoodi block 0x1192c3: the chain ID,
@@ -36,4 +37,10 @@ var payloadRlp []byte
 // returns an embedded payload for a small Hoodi block.
 func getInput() []byte {
 	return payloadRlp
+}
+
+// writeOutput writes the output of the program, which a zkVM would make
+// public, to stdout.
+func writeOutput(data []byte) {
+	os.Stdout.Write(data)
 }

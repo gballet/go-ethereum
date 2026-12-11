@@ -18,7 +18,10 @@
 
 package main
 
-import "unsafe"
+import (
+	"os"
+	"unsafe"
+)
 
 // These match the WOMIR guest-io imports (env module).
 // Protocol: __hint_input prepares next item, __hint_buffer reads words.
@@ -43,7 +46,13 @@ func readBytes() []byte {
 	return data[:byteLen]
 }
 
-// getInput reads the RLP-encoded Payload from the WOMIR hint stream.
+// getInput reads the input from the WOMIR hint stream.
 func getInput() []byte {
 	return readBytes()
+}
+
+// writeOutput writes the output of the program to stdout: the host has no
+// other place for it.
+func writeOutput(data []byte) {
+	os.Stdout.Write(data)
 }
