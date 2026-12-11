@@ -22,21 +22,44 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/ethereum/go-ethereum/triedb/database"
 )
 
 // A trie normally reads its nodes from a database that this node wrote, and
 // trusts their shape. The nodes of a witness come from elsewhere: all that is
-// known of one is that it hashes to what refers to it. A trie that is given
-// such nodes checks each one when it reaches it, as the execution
-// specifications do for a stateless validation (EIP-8025): a node that no
-// lookup, update or deletion comes to is never looked at.
+// known of one is that it hashes to what refers to it. Such a node is
+// checked when it is read from its database, as the execution specifications
+// do for a stateless validation (EIP-8025): a node that no lookup, update or
+// deletion comes to is never looked at.
 //
 // The checks are those of a trie whose keys are hashes, as the state tries
-// are: a path ends 64 nibbles from the root, at a leaf.
+// are: a path ends 64 nibbles from the root, at a leaf. They are made on the
+// encoding of a node, whether the trie then decodes it or walks it as it is
+// (see Trie.Lookup).
 
-// untrustedStore is a node database whose nodes are to be checked.
-type untrustedStore interface {
-	Untrusted() bool
+// untrustedReader is the reader of an untrusted database: it returns the
+// nodes that are well-formed where they are, and no others. A trie knows
+// from it that the nodes it is given are not to be trusted for what a reader
+// cannot check, see checkExtension.
+type untrustedReader struct {
+	database.NodeReader
+}
+
+// NewUntrustedReader returns a reader of the nodes that reader returns, for
+// a database that does not vouch for them.
+func NewUntrustedReader(reader database.NodeReader) database.NodeReader {
+	return untrustedReader{reader}
+}
+
+func (r untrustedReader) Node(owner common.Hash, path []byte, hash common.Hash) ([]byte, error) {
+	blob, err := r.NodeReader.Node(owner, path, hash)
+	if err != nil || len(blob) == 0 {
+		return blob, err
+	}
+	if err := checkRaw(blob, len(path), false, true); err != nil {
+		return nil, err
+	}
+	return blob, nil
 }
 
 // stateKeyNibbles is the length of the path to a leaf of a state trie.
@@ -49,83 +72,18 @@ var (
 	errBranchChildren   = errors.New("branch node has fewer than two children")
 	errEmptyExtension   = errors.New("extension node has an empty path")
 	errPathBeyondLeaves = errors.New("trie node below the length of a key")
+	errShortNodeKey     = errors.New("invalid short node key")
+	errLeafValue        = errors.New("invalid leaf node value")
 )
-
-// checkLoaded checks a node that was loaded from an untrusted database for
-// the given path: the node itself and the nodes embedded in it.
-func checkLoaded(n node, blob []byte, path []byte) error {
-	// Only the root is referred to by hash whatever its size: elsewhere a
-	// node that is shorter than a hash is embedded in its parent.
-	if len(path) > 0 && len(blob) < common.HashLength {
-		return errShortHashedNode
-	}
-	return checkNode(n, len(path))
-}
-
-// checkNode checks a node that is depth nibbles from the root, and the nodes
-// embedded in it. The nodes it refers to by hash are checked when they are
-// loaded.
-func checkNode(n node, depth int) error {
-	switch n := n.(type) {
-	case *fullNode:
-		if depth >= stateKeyNibbles {
-			return errPathBeyondLeaves
-		}
-		if n.Children[16] != nil {
-			return errBranchValue
-		}
-		children := 0
-		for _, child := range n.Children[:16] {
-			if child == nil {
-				continue
-			}
-			children++
-			if _, ok := child.(hashNode); ok {
-				continue
-			}
-			if err := checkNode(child, depth+1); err != nil {
-				return err
-			}
-		}
-		if children < 2 {
-			return errBranchChildren
-		}
-		return nil
-
-	case *shortNode:
-		if hasTerm(n.Key) {
-			if depth+len(n.Key)-1 != stateKeyNibbles {
-				return fmt.Errorf("leaf node ends %d nibbles from the root", depth+len(n.Key)-1)
-			}
-			return nil
-		}
-		if len(n.Key) == 0 {
-			return errEmptyExtension
-		}
-		if depth+len(n.Key) >= stateKeyNibbles {
-			return errPathBeyondLeaves
-		}
-		switch child := n.Val.(type) {
-		case hashNode:
-			return nil // checked before it is descended into, see checkExtension
-		case *fullNode:
-			return checkNode(child, depth+len(n.Key))
-		default:
-			return errExtensionChild
-		}
-
-	default:
-		return fmt.Errorf("unexpected trie node %T", n)
-	}
-}
 
 // checkExtension checks, before the child of a short node is descended into,
 // that it is a branch if the node is an extension. path is the path of the
 // child.
 //
-// A child that the extension embeds was checked with it, and one that it
-// refers to by hash is not known until it is loaded, where nothing tells what
-// refers to it. It is read here, for the number of its items alone.
+// A child that the extension embeds was checked with it. One that it refers
+// to by hash is not known until it is read, and nothing tells the reader
+// what refers to the node it reads: the child is read here as well, for the
+// number of its items alone.
 func (t *Trie) checkExtension(n *shortNode, path []byte) error {
 	if hasTerm(n.Key) {
 		return nil
@@ -134,6 +92,20 @@ func (t *Trie) checkExtension(n *shortNode, path []byte) error {
 	if !ok {
 		return nil
 	}
+	return t.checkBranch(hash, path)
+}
+
+// checkExtensionRaw is checkExtension for an extension node as it is
+// encoded: child is the encoding of what it refers to.
+func (t *Trie) checkExtensionRaw(child []byte, path []byte) error {
+	if len(child) != 1+hashLen || child[0] != byte(0x80+hashLen) {
+		return nil
+	}
+	return t.checkBranch(child[1:], path)
+}
+
+// checkBranch checks that the node with the given hash at path is a branch.
+func (t *Trie) checkBranch(hash []byte, path []byte) error {
 	blob, err := t.reader.Node(path, common.BytesToHash(hash))
 	if err != nil {
 		return err
@@ -148,20 +120,56 @@ func (t *Trie) checkExtension(n *shortNode, path []byte) error {
 	return nil
 }
 
-// checkRawShort is checkNode for a short node that is depth nibbles from the
-// root, as it is encoded: from its compact key. Its child is for the walk
-// that follows it to check.
-func checkRawShort(compact []byte, depth int) error {
+// checkRaw checks the encoding of a node that is depth nibbles from the
+// root, and of the nodes embedded in it. The nodes it refers to by hash are
+// checked when they are read.
+//
+// hashed tells that the node was read by its hash, and is not embedded in
+// its parent; extension that its parent is an extension node, where that is
+// known.
+func checkRaw(blob []byte, depth int, extension, hashed bool) error {
+	// Only the root is referred to by hash whatever its size: elsewhere a
+	// node that is shorter than a hash is embedded in its parent.
+	if hashed && depth > 0 && len(blob) < hashLen {
+		return errShortHashedNode
+	}
+	elems, _, err := rlp.SplitList(blob)
+	if err != nil {
+		return err
+	}
+	// A short node is two items, a full node seventeen: whether a third
+	// follows the second tells them apart (see decodeNode).
+	kind, compact, rest, err := rlp.Split(elems)
+	if err != nil {
+		return err
+	}
+	second, err := rlpItemLen(rest)
+	if err != nil {
+		return err
+	}
+	if second != len(rest) {
+		return checkRawFull(elems, depth)
+	}
+	if extension {
+		return errExtensionChild
+	}
+	if kind == rlp.List {
+		return errShortNodeKey
+	}
 	if len(compact) == 0 {
 		return errEmptyExtension
 	}
 	var (
 		flag    = compact[0] >> 4
 		nibbles = 2*(len(compact)-1) + int(flag&1)
+		child   = rest[0] // the first byte of the value, or of the child
 	)
 	if flag&2 != 0 {
 		if depth+nibbles != stateKeyNibbles {
 			return fmt.Errorf("leaf node ends %d nibbles from the root", depth+nibbles)
+		}
+		if child >= 0xc0 {
+			return errLeafValue
 		}
 		return nil
 	}
@@ -171,12 +179,17 @@ func checkRawShort(compact []byte, depth int) error {
 	if depth+nibbles >= stateKeyNibbles {
 		return errPathBeyondLeaves
 	}
-	return nil
+	switch {
+	case child == byte(0x80+hashLen):
+		return nil // read, and checked, when a walk comes to it
+	case child >= 0xc0 && child < byte(0xc0+hashLen-1):
+		return checkRaw(rest, depth+nibbles, true, false)
+	default:
+		return errExtensionChild
+	}
 }
 
-// checkRawFull is checkNode for a full node that is depth nibbles from the
-// root, as it is encoded: elems is its seventeen items. The nodes embedded in
-// it are for the walk that comes to them to check, but for their size.
+// checkRawFull is checkRaw for a full node: elems is its seventeen items.
 func checkRawFull(elems []byte, depth int) error {
 	if depth >= stateKeyNibbles {
 		return errPathBeyondLeaves
@@ -195,7 +208,14 @@ func checkRawFull(elems []byte, depth int) error {
 		case kind >= 0xc0 && kind < byte(0xc0+hashLen-1):
 			// An embedded node, which is shorter than a hash with its
 			// header.
-			off += 1 + int(kind-0xc0)
+			end := off + 1 + int(kind-0xc0)
+			if end > len(elems) {
+				return rlp.ErrValueTooLarge
+			}
+			if err := checkRaw(elems[off:end], depth+1, false, false); err != nil {
+				return err
+			}
+			off = end
 		default:
 			return fmt.Errorf("invalid child reference in a branch node: %#x", kind)
 		}
