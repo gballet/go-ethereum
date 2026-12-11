@@ -40,13 +40,30 @@ import (
 //
 // which is what engine_newPayload is given, with the witness that lets the
 // payload be executed without the chain.
+//
+// The identifier is the number of a fork and the revision of its schema. The
+// specifications have the schema of Amsterdam and no other. The guests that
+// take this input (github.com/eth-act/ere-guests, stateless-validator-common)
+// also take a block of an earlier fork, under the number of that fork and
+// with the payload and the requests that engine_newPayload has for it: the
+// same is done here for the forks from Prague on, whose requests are the
+// same three lists.
 
 const (
-	// schemaAmsterdam identifies the one schema there is: the number of the
-	// fork (0x15, Amsterdam) and the revision of its schema (1).
-	schemaAmsterdam = 0x1501
+	// The numbers of the forks whose schema is known. Prague, Osaka, BPO1
+	// and BPO2 have the payload of Deneb and the requests of Electra.
+	// Amsterdam adds the block access list and the slot number to the
+	// payload, and the requests of the builders to the others.
+	forkPrague    = 0x11
+	forkOsaka     = 0x12
+	forkBPO1      = 0x13
+	forkBPO2      = 0x14
+	forkAmsterdam = 0x15
 
-	// schemaSize is the size of the identifier, which is big endian.
+	// schemaRevision is the revision of the schema, the same for every fork.
+	schemaRevision = 1
+
+	// schemaSize is the size of the identifier: the fork, then the revision.
 	schemaSize = 2
 
 	// The limits of the SSZ lists. An input that exceeds one does not decode.
@@ -63,6 +80,9 @@ var errSchema = errors.New("unsupported stateless input schema")
 // statelessInput is a decoded stateless input. Its byte slices are slices of
 // the input.
 type statelessInput struct {
+	// Fork is the number of the fork that the schema of the input is of.
+	Fork byte
+
 	// The payload request. Header is the header that the payload gives: it
 	// lacks what the header says of the body, of the requests and of the
 	// parent beacon block (see block).
@@ -70,7 +90,7 @@ type statelessInput struct {
 	BlockHash       common.Hash
 	Transactions    [][]byte
 	Withdrawals     []*types.Withdrawal
-	AccessList      []byte // RLP
+	AccessList      []byte // RLP, from Amsterdam on
 	VersionedHashes []common.Hash
 	BeaconRoot      common.Hash
 	Requests        [][]byte // one for each type that has requests: the type, then the requests
@@ -88,10 +108,21 @@ type statelessInput struct {
 	ChainID uint64
 }
 
+// schema returns the identifier of the schema of the input.
+func (in *statelessInput) schema() uint16 {
+	return uint16(in.Fork)<<8 | schemaRevision
+}
+
+// amsterdam tells whether the input has the schema of Amsterdam, and not
+// that of the forks before it.
+func (in *statelessInput) amsterdam() bool {
+	return in.Fork >= forkAmsterdam
+}
+
 // decodeStatelessInput decodes a stateless input and computes the root of its
 // payload request.
 func decodeStatelessInput(input []byte) (*statelessInput, error) {
-	if len(input) < schemaSize || binary.BigEndian.Uint16(input) != schemaAmsterdam {
+	if len(input) < schemaSize || input[0] < forkPrague || input[0] > forkAmsterdam || input[1] != schemaRevision {
 		return nil, errSchema
 	}
 	// StatelessInput: new_payload_request, witness, chain_id.
@@ -100,7 +131,7 @@ func decodeStatelessInput(input []byte) (*statelessInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &statelessInput{ChainID: binary.LittleEndian.Uint64(enc[8:])}
+	in := &statelessInput{Fork: input[0], ChainID: binary.LittleEndian.Uint64(enc[8:])}
 	if err := in.decodeRequest(fields[0]); err != nil {
 		return nil, err
 	}
@@ -142,7 +173,8 @@ func (in *statelessInput) decodeRequest(enc []byte) error {
 }
 
 // The fixed part of an ExecutionPayload: the position of each field in it,
-// or of its offset if its size varies.
+// or of its offset if its size varies. The last two fields are those that
+// Amsterdam adds.
 const (
 	payloadParentHash    = 0
 	payloadFeeRecipient  = 32
@@ -161,6 +193,7 @@ const (
 	payloadWithdrawals   = 508 // offset
 	payloadBlobGasUsed   = 512
 	payloadExcessBlobGas = 520
+	payloadDenebSize     = 528
 	payloadAccessList    = 528 // offset
 	payloadSlotNumber    = 532
 	payloadFixedSize     = 540
@@ -172,11 +205,19 @@ var withdrawalFields = []int{8, 8, common.AddressLength, 8}
 
 // decodePayload decodes an ExecutionPayload and returns its root.
 func (in *statelessInput) decodePayload(enc []byte) (common.Hash, error) {
-	fields, err := sszFields(enc, payloadFixedSize, payloadExtraData, payloadTransactions, payloadWithdrawals, payloadAccessList)
+	var (
+		fields [][]byte
+		err    error
+	)
+	if in.amsterdam() {
+		fields, err = sszFields(enc, payloadFixedSize, payloadExtraData, payloadTransactions, payloadWithdrawals, payloadAccessList)
+	} else {
+		fields, err = sszFields(enc, payloadDenebSize, payloadExtraData, payloadTransactions, payloadWithdrawals)
+	}
 	if err != nil {
 		return common.Hash{}, err
 	}
-	extra, withdrawals, accessList := fields[0], fields[2], fields[3]
+	extra, withdrawals := fields[0], fields[2]
 	if len(extra) > maxExtraDataSize {
 		return common.Hash{}, errSSZ
 	}
@@ -193,7 +234,6 @@ func (in *statelessInput) decodePayload(enc []byte) (common.Hash, error) {
 		u64          = func(at int) uint64 { return binary.LittleEndian.Uint64(enc[at:]) }
 		blobGasUsed  = u64(payloadBlobGasUsed)
 		excessBlob   = u64(payloadExcessBlobGas)
-		slotNumber   = u64(payloadSlotNumber)
 		baseFee      [32]byte // big endian
 		txRoots      = make([]common.Hash, len(txs))
 		withdrawRoot = make([]common.Hash, count)
@@ -218,11 +258,9 @@ func (in *statelessInput) decodePayload(enc []byte) (common.Hash, error) {
 		BaseFee:       new(big.Int).SetBytes(baseFee[:]),
 		BlobGasUsed:   &blobGasUsed,
 		ExcessBlobGas: &excessBlob,
-		SlotNumber:    &slotNumber,
 	}
 	in.BlockHash = common.Hash(enc[payloadBlockHash:])
 	in.Transactions = txs
-	in.AccessList = accessList
 	in.Withdrawals = make([]*types.Withdrawal, count)
 	for i := range in.Withdrawals {
 		w := withdrawals[i*withdrawalSize : (i+1)*withdrawalSize]
@@ -238,12 +276,12 @@ func (in *statelessInput) decodePayload(enc []byte) (common.Hash, error) {
 		txRoots[i] = sszProgressiveBytesRoot(tx)
 	}
 	chunk := func(at, size int) common.Hash { return sszChunk(enc[at : at+size]) }
-	return sszProgressiveContainerRoot(
+	roots := []common.Hash{
 		chunk(payloadParentHash, 32),
 		chunk(payloadFeeRecipient, common.AddressLength),
 		chunk(payloadStateRoot, 32),
 		chunk(payloadReceiptsRoot, 32),
-		sszBytesRoot(enc[payloadLogsBloom:payloadLogsBloom+types.BloomByteLength]),
+		sszBytesRoot(enc[payloadLogsBloom : payloadLogsBloom+types.BloomByteLength]),
 		chunk(payloadPrevRandao, 32),
 		chunk(payloadBlockNumber, 8),
 		chunk(payloadGasLimit, 8),
@@ -256,14 +294,20 @@ func (in *statelessInput) decodePayload(enc []byte) (common.Hash, error) {
 		sszProgressiveListRoot(withdrawRoot),
 		chunk(payloadBlobGasUsed, 8),
 		chunk(payloadExcessBlobGas, 8),
-		sszProgressiveBytesRoot(accessList),
-		chunk(payloadSlotNumber, 8),
-	), nil
+	}
+	if in.amsterdam() {
+		slotNumber := u64(payloadSlotNumber)
+		in.AccessList = fields[3]
+		in.Header.SlotNumber = &slotNumber
+		roots = append(roots, sszProgressiveBytesRoot(in.AccessList), chunk(payloadSlotNumber, 8))
+	}
+	return sszProgressiveContainerRoot(roots...), nil
 }
 
 // requestFields are the sizes of the fields of an execution request, by the
 // type of the request, which is also its position in ExecutionRequests:
-// deposits, withdrawals, consolidations, builder deposits and builder exits.
+// deposits, withdrawals, consolidations and, from Amsterdam on, builder
+// deposits and builder exits.
 var requestFields = [][]int{
 	{48, 32, 8, 96, 8},             // pubkey, withdrawal_credentials, amount, signature, index
 	{common.AddressLength, 48, 8},  // source_address, validator_pubkey, amount
@@ -272,12 +316,23 @@ var requestFields = [][]int{
 	{common.AddressLength, 48},     // source_address, pubkey
 }
 
+// requestTypesElectra is the number of types of requests before Amsterdam.
+const requestTypesElectra = 3
+
 // decodeRequests decodes an ExecutionRequests, a list of requests for each
 // type, and returns its root. The engine API has the requests of a type as
 // one byte string, the type and then the requests: as SSZ has them, the type
 // apart, since a request is made of fixed-size fields only.
 func (in *statelessInput) decodeRequests(enc []byte) (common.Hash, error) {
-	lists, err := sszFields(enc, len(requestFields)*sszOffsetSize, 0, 4, 8, 12, 16)
+	kinds := requestFields
+	if !in.amsterdam() {
+		kinds = kinds[:requestTypesElectra]
+	}
+	offsets := make([]int, len(kinds))
+	for i := range offsets {
+		offsets[i] = i * sszOffsetSize
+	}
+	lists, err := sszFields(enc, len(kinds)*sszOffsetSize, offsets...)
 	if err != nil {
 		return common.Hash{}, err
 	}
@@ -285,7 +340,7 @@ func (in *statelessInput) decodeRequests(enc []byte) (common.Hash, error) {
 	roots := make([]common.Hash, len(lists))
 	for typ, list := range lists {
 		size := 0
-		for _, field := range requestFields[typ] {
+		for _, field := range kinds[typ] {
 			size += field
 		}
 		count, err := sszCount(list, size, 0)
@@ -294,7 +349,7 @@ func (in *statelessInput) decodeRequests(enc []byte) (common.Hash, error) {
 		}
 		items := make([]common.Hash, count)
 		for i := range items {
-			items[i] = sszFixedContainerRoot(list[i*size:(i+1)*size], requestFields[typ])
+			items[i] = sszFixedContainerRoot(list[i*size:(i+1)*size], kinds[typ])
 		}
 		roots[typ] = sszProgressiveListRoot(items)
 		if count > 0 {

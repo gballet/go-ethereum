@@ -59,7 +59,7 @@ func runStatelessGuest(input []byte) (output [statelessResultSize]byte, err erro
 	}
 	copy(output[:], in.RequestRoot[:])
 	binary.LittleEndian.PutUint64(output[common.HashLength+1:], in.ChainID)
-	binary.LittleEndian.PutUint16(output[common.HashLength+9:], schemaAmsterdam)
+	binary.LittleEndian.PutUint16(output[common.HashLength+9:], in.schema())
 	if err = in.verify(); err == nil {
 		output[common.HashLength] = 1
 	}
@@ -112,7 +112,7 @@ func (in *statelessInput) verify() (err error) {
 	if block.ParentHash() != last {
 		return errors.New("witness headers do not end with the parent of the block")
 	}
-	return core.VerifyStateless(context.Background(), amsterdamChainConfig(in.ChainID), vm.Config{}, block, witness)
+	return core.VerifyStateless(context.Background(), statelessChainConfig(in.Fork, in.ChainID), vm.Config{}, block, witness)
 }
 
 // block returns the block that the payload request describes, as
@@ -120,8 +120,9 @@ func (in *statelessInput) verify() (err error) {
 // the transactions, the withdrawals, the requests and the access list hash
 // to. The payload has the hash of that block, which commits to all of it.
 //
-// The access list is not decoded: the execution builds the block's own, whose
-// hash must be the one in the header, which is the hash of the payload's.
+// The access list that a payload has from Amsterdam on is not decoded: the
+// execution builds the block's own, whose hash must be the one in the header,
+// which is the hash of the payload's.
 func (in *statelessInput) block() (*types.Block, error) {
 	var (
 		txs   = make([]*types.Transaction, len(in.Transactions))
@@ -147,11 +148,13 @@ func (in *statelessInput) block() (*types.Block, error) {
 	var (
 		header       = in.Header
 		requestsHash = types.CalcRequestsHash(in.Requests)
-		accessList   = crypto.Keccak256Hash(in.AccessList)
 	)
 	header.ParentBeaconRoot = &in.BeaconRoot
 	header.RequestsHash = &requestsHash
-	header.BlockAccessListHash = &accessList
+	if in.amsterdam() {
+		accessList := crypto.Keccak256Hash(in.AccessList)
+		header.BlockAccessListHash = &accessList
+	}
 
 	block := types.NewBlockFromBody(header, types.Body{Transactions: txs, Withdrawals: in.Withdrawals}, trie.NewStackTrie(nil))
 	if hash := block.Hash(); hash != in.BlockHash {
