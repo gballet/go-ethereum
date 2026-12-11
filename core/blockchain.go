@@ -2454,6 +2454,12 @@ func (bc *BlockChain) ProcessBlock(ctx context.Context, parentRoot common.Hash, 
 		if crossReceiptRoot != block.ReceiptHash() {
 			return nil, fmt.Errorf("stateless self-validation receipt root mismatch (cross: %x local: %x)", crossReceiptRoot, block.ReceiptHash())
 		}
+		// The same witness must also do for the whole of the block's
+		// validation, header and roots included, as a stateless client
+		// that is given the payload does it.
+		if err := VerifyStateless(ctx, bc.chainConfig, vmConfig, block, witness); err != nil {
+			return nil, fmt.Errorf("stateless self-verification failed: %v", err)
+		}
 	}
 	stats.CrossValidation = time.Since(xvstart)
 	proctime := time.Since(startTime) // processing + validation + cross validation
