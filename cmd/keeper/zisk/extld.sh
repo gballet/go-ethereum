@@ -68,7 +68,8 @@ esac
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$objdir/zig-cache}"
 export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$objdir/zig-cache}"
 
-cflags="-target riscv64-freestanding-none -mcpu=generic_rv64+m+a+f+d -mabi=lp64d
+# No A extension: the guest is to hold no atomic instruction (see gocompile.sh).
+cflags="-target riscv64-freestanding-none -mcpu=generic_rv64+m+f+d -mabi=lp64d
 	-mcmodel=medany -O2 -Wall -Werror -ffreestanding -fno-builtin
 	-fno-stack-protector -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables
 	-nostdlib"
