@@ -140,7 +140,9 @@ var (
 			Tags:     "zisk,zkvm",
 			Toolexec: "zisk/toolexec.sh",
 			// The riscv64 compiler copies an address or a hash a byte at a
-			// time, as an unaligned load may trap. Not on ZisK.
+			// time, as an unaligned load may trap. Not on ZisK. And it does
+			// an atomic operation with the instructions of the A extension,
+			// which a guest, having one thread, has no use for.
 			Compiler: "zisk/gocompile.sh",
 			// ZisK does not decode compressed instructions by default, and Go
 			// emits them since 1.26. Nor does it decode floating-point ones
@@ -169,6 +171,10 @@ var (
 				{"src/math/dim_asm.go", "_overlay/math_dim_asm.go", "15b346a46f5926bb90b54de6c6c3de73c55b4ad462ab69ed168f23ae1c1470f0"},
 				{"src/math/exp_asm.go", "_overlay/math_exp_asm.go", "d875febc7bf7e17cdcfc7ddf2174fb705a6411bfa11706a8f36a7591a56665b5"},
 				{"src/math/exp2_asm.go", "_overlay/math_exp2_asm.go", "9c390b720152b2aef8b91fb7f1eaf0a9d50d2f27abd0e85ee6b1d9a69d7e2607"},
+				// Atomic operations without the instructions of the A extension
+				// and without FENCE, as the compiler above does its own.
+				{"src/internal/runtime/atomic/atomic_riscv64.s", "_overlay/atomic_riscv64.s", "3721897326d4068047ceff15309c0c0cf683074ab5659c2cc0d440b6afeb6646"},
+				{"src/runtime/atomic_riscv64.s", "_overlay/runtime_atomic_riscv64.s", "eaa8246a2685a43c5068e81b59f4effb8767da1a67a2b88c9968034cb6aba6ed"},
 				// An allocator that never frees: see bump in that file.
 				{"src/runtime/malloc.go", "_overlay/runtime_malloc.go", "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea"},
 				// A word in one load or store, which the compiler does a
