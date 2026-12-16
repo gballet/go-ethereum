@@ -44,10 +44,12 @@ The ELF contains no compressed (RVC) instructions: ZisK only decodes them when b
 Nor an atomic one, of the A extension (`LR`, `SC`, `AMO*`), nor a `FENCE`: a guest has one thread, which nothing interrupts, and an atomic operation is the loads and stores that it is made of. Go does them with those instructions in two places, and both are replaced. The runtime's are assembly: `internal/runtime/atomic/atomic_riscv64.s` and `runtime/atomic_riscv64.s`, which `-overlay` replaces with `../_overlay/atomic_riscv64.s` and `../_overlay/runtime_atomic_riscv64.s`. The others the compiler generates inline, for `sync/atomic` and what is built on it (a `Mutex`, a `Pool`): the compiler of `gocompile.sh`, below, generates loads and stores. Without `ZISK_COMPILE` the build has those. To check a build:
 
 ```bash
-riscv64-linux-gnu-objdump -d -M no-aliases keeper-zisk.elf | grep -cE '\s(lr|sc|amo[a-z]+)\.[wd]|\sfence'   # 0
+llvm-objdump -d --mattr=+a keeper-zisk.elf | grep -cE '\s(lr|sc|amo[a-z]+)\.[wd]|\sfence'   # 0
 ```
 
-The stock build has 2,901 atomic instructions, of which a mainnet block executes 97,000 times one or another, for a mutex or a pool most of the time. `internal/atomiccheck` is a program that checks what the operations do, those of the compiler and those of the runtime: build it as the keeper is built above, with `-ldflags=-checklinkname=0` and `./internal/atomiccheck` for the package, and run it in the emulator, where it prints how many of its checks passed.
+`--mattr=+a` is there because the ELF no longer says that it has the A extension, and a disassembler that believes it would not name such an instruction if there were one. The same goes for the words of `.text` themselves: none has the opcode of the A extension (`0x2f`) or that of `FENCE` (`0x0f`).
+
+The stock build has 2,901 atomic instructions and 473 `FENCE`, of which a mainnet block executes 97,000 times one of the former, for a mutex or a pool most of the time. `internal/atomiccheck` is a program that checks what the operations do, those of the compiler and those of the runtime: build it as the keeper is built above, with `-ldflags=-checklinkname=0` and `./internal/atomiccheck` for the package, and run it in the emulator, where it prints how many of its checks passed.
 
 Three settings are there for the step count only, and the build works without any of them. What each saves is given for 10 mainnet blocks (3,552,383,426 steps) and for the example block (1,718,180):
 
