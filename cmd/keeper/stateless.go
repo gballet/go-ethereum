@@ -112,7 +112,8 @@ func (in *statelessInput) verify() (err error) {
 	if block.ParentHash() != last {
 		return errors.New("witness headers do not end with the parent of the block")
 	}
-	return core.VerifyStateless(context.Background(), statelessChainConfig(in.Fork, in.ChainID), vm.Config{}, block, witness)
+	// The header's requests hash is the hash of in.Requests: see block.
+	return core.VerifyStateless(context.Background(), statelessChainConfig(in.Fork, in.ChainID), vm.Config{}, block, in.Requests, witness)
 }
 
 // block returns the block that the payload request describes, as

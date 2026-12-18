@@ -44,7 +44,12 @@ import (
 // invalidates the block, where a node would read it as absent: an account, a
 // storage slot, a contract's code, or the header of an ancestor whose hash is
 // asked for.
-func VerifyStateless(ctx context.Context, config *params.ChainConfig, vmconfig vm.Config, block *types.Block, witness StatelessWitness) error {
+//
+// The requests hash of a block made from an execution payload is the hash of
+// the requests that came with it. A caller that made the block so passes
+// those requests, and the ones of the execution are compared with them
+// instead of being hashed as well; one that passes nil has them hashed.
+func VerifyStateless(ctx context.Context, config *params.ChainConfig, vmconfig vm.Config, block *types.Block, requests [][]byte, witness StatelessWitness) error {
 	memdb := witness.MakeHashDB()
 	chain := &statelessChain{HeaderChain: &HeaderChain{
 		config:      config,
@@ -85,7 +90,7 @@ func VerifyStateless(ctx context.Context, config *params.ChainConfig, vmconfig v
 	if err != nil {
 		return err
 	}
-	if err := NewBlockValidator(config, nil).ValidateState(block, db, res, false, nil); err != nil {
+	if err := NewBlockValidator(config, nil).validateState(block, db, res, false, requests, nil); err != nil {
 		return err
 	}
 	// A read that failed gave the execution an empty account, slot or code,

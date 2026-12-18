@@ -272,3 +272,32 @@ func TestCalcGasLimit(t *testing.T) {
 		}
 	}
 }
+
+// Tests that comparing two lists of requests gives what comparing their
+// hashes does.
+func TestSameRequests(t *testing.T) {
+	lists := [][][]byte{
+		nil,
+		{},
+		{{0x00}},
+		{{0x00}, {0x01}},
+		{{0x00, 0xaa}},
+		{{0x00}, {0x00, 0xaa}},
+		{{0x00, 0xaa}, {0x01}, {}},
+		{{0x00, 0xab}},
+		{{0x00, 0xaa, 0x01}},
+		{{0x00, 0xaa}, {0x01, 0xbb}},
+		{{0x01, 0xbb}, {0x00, 0xaa}},
+		{{0x00, 0xaa}, {0x02}, {0x01, 0xbb}},
+		{{0x00, 0xaa, 0x01, 0xbb}},
+		{{0x00, 0xaa}, {0x01, 0xbb}, {0x02, 0xcc}},
+	}
+	for i, a := range lists {
+		for j, b := range lists {
+			want := types.CalcRequestsHash(a) == types.CalcRequestsHash(b)
+			if have := sameRequests(a, b); have != want {
+				t.Errorf("lists %d and %d: same %v, hashes equal %v", i, j, have, want)
+			}
+		}
+	}
+}

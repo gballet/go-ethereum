@@ -17,6 +17,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"time"
@@ -156,6 +157,13 @@ func validateBody(config *params.ChainConfig, block *types.Block) error {
 // ValidateState validates the various changes that happen after a state transition,
 // such as amount of used gas, the receipt roots and the state root itself.
 func (v *BlockValidator) ValidateState(block *types.Block, statedb *state.StateDB, res *ProcessResult, stateless bool, stats *ValidateStats) error {
+	return v.validateState(block, statedb, res, stateless, nil, stats)
+}
+
+// validateState is ValidateState, for a caller that made the requests hash of
+// the header itself: requests, if not nil, are what it hashed, and those of
+// the execution are compared with them instead of being hashed in turn.
+func (v *BlockValidator) validateState(block *types.Block, statedb *state.StateDB, res *ProcessResult, stateless bool, requests [][]byte, stats *ValidateStats) error {
 	start := time.Now()
 	if res == nil {
 		return errors.New("nil ProcessResult value")
@@ -182,8 +190,11 @@ func (v *BlockValidator) ValidateState(block *types.Block, statedb *state.StateD
 	}
 	// Validate the parsed requests match the expected header value.
 	if header.RequestsHash != nil {
-		reqhash := types.CalcRequestsHash(res.Requests)
-		if reqhash != *header.RequestsHash {
+		if requests != nil {
+			if !sameRequests(res.Requests, requests) {
+				return errors.New("invalid requests: not those the header has the hash of")
+			}
+		} else if reqhash := types.CalcRequestsHash(res.Requests); reqhash != *header.RequestsHash {
 			return fmt.Errorf("invalid requests hash (remote: %x local: %x)", *header.RequestsHash, reqhash)
 		}
 	} else if res.Requests != nil {
@@ -228,6 +239,27 @@ func (v *BlockValidator) ValidateState(block *types.Block, statedb *state.StateD
 		stats.CodeUpdateBytes = statedb.CodeUpdateBytes
 	}
 	return nil
+}
+
+// sameRequests tells whether two lists of requests have the same hash, which
+// they do when they are the same list once the requests that are a type and
+// no data, which types.CalcRequestsHash leaves out, are left out of both.
+func sameRequests(a, b [][]byte) bool {
+	for {
+		for len(a) > 0 && len(a[0]) <= 1 {
+			a = a[1:]
+		}
+		for len(b) > 0 && len(b[0]) <= 1 {
+			b = b[1:]
+		}
+		if len(a) == 0 || len(b) == 0 {
+			return len(a) == len(b)
+		}
+		if !bytes.Equal(a[0], b[0]) {
+			return false
+		}
+		a, b = a[1:], b[1:]
+	}
 }
 
 // CalcGasLimit computes the gas limit of the next block after parent. It aims
