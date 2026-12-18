@@ -22,10 +22,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"math/big"
 	"os"
+	"unsafe"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -80,6 +83,8 @@ func main() {
 	passed, failed = passed+cp, failed+cf
 	wp, wf := checkWords()
 	passed, failed = passed+wp, failed+wf
+	sp, sf := checkSha256()
+	passed, failed = passed+sp, failed+sf
 	fmt.Printf("precompiles: %d passed, %d failed\n", passed, failed)
 	if failed > 0 {
 		os.Exit(1)
@@ -211,6 +216,57 @@ func checkWords() (passed, failed int) {
 				fmt.Fprintf(os.Stderr, "FAIL words/%s(%x, %x, %x): %x, expected %x\n", o.op, &x, &y, &m, got, &want)
 			}
 		}
+	}
+	return
+}
+
+// checkSha256 runs the SHA-256 of the standard library, whose block function
+// is ZisK's precompile in the riscv64 guest (cmd/keeper/_overlay), on
+// messages of every length up to five blocks, at every alignment: the
+// precompile takes aligned words, which a message need not be. What the
+// digests fold to was computed apart, with Python's hashlib.
+func checkSha256() (passed, failed int) {
+	check := func(ok bool, name string) {
+		if ok {
+			passed++
+		} else {
+			failed++
+			fmt.Fprintf(os.Stderr, "FAIL sha256/%s\n", name)
+		}
+	}
+	const maxLen = 300
+	want := [8]uint64{
+		0x1722bf7b0e6eb849, 0xc95ef8f894a80b3b, 0x50881c2ef15ce778, 0x05fa8b61608d35a2,
+		0x2562655451fd2485, 0x212d85f3acd59d6b, 0x2c973fadbcb943cf, 0xfb1bd23d8e645223,
+	}
+	buf := make([]byte, 8+8+maxLen)
+	start := int(-uintptr(unsafe.Pointer(&buf[0])) & 7)
+	region := buf[start : start+8+maxLen] // starts at a multiple of 8
+	for j := range region {
+		region[j] = byte(j*131 + 17)
+	}
+	for off := range 8 {
+		var (
+			fold   = fnv.New64a()
+			pieces = true
+		)
+		for n := 0; n <= maxLen; n++ {
+			msg := region[off : off+n]
+			sum := sha256.Sum256(msg)
+			fold.Write(sum[:])
+			// The same message, written in pieces that end before the end
+			// of a block, at it and after it.
+			h := sha256.New()
+			for _, size := range []int{1, 62, 1, 1, 64, 127} {
+				size = min(size, len(msg))
+				h.Write(msg[:size])
+				msg = msg[size:]
+			}
+			h.Write(msg)
+			pieces = pieces && bytes.Equal(h.Sum(nil), sum[:])
+		}
+		check(fold.Sum64() == want[off], fmt.Sprintf("offset %d", off))
+		check(pieces, fmt.Sprintf("offset %d, in pieces", off))
 	}
 	return
 }
