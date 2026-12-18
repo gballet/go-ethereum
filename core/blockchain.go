@@ -2457,7 +2457,7 @@ func (bc *BlockChain) ProcessBlock(ctx context.Context, parentRoot common.Hash, 
 		// The same witness must also do for the whole of the block's
 		// validation, header and roots included, as a stateless client
 		// that is given the payload does it.
-		if err := VerifyStateless(ctx, bc.chainConfig, vmConfig, block, witness); err != nil {
+		if err := VerifyStateless(ctx, bc.chainConfig, vmConfig, block, nil, witness); err != nil {
 			return nil, fmt.Errorf("stateless self-verification failed: %v", err)
 		}
 	}
