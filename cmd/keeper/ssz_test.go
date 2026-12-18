@@ -189,3 +189,16 @@ func TestSSZDecoding(t *testing.T) {
 		t.Errorf("list of hashes: more elements than its limit accepted")
 	}
 }
+
+// TestSSZZeroRoots checks the roots of the empty trees, which are written
+// out, against what they are the hashes of.
+func TestSSZZeroRoots(t *testing.T) {
+	if zeroRoots[0] != (common.Hash{}) {
+		t.Errorf("depth 0: root %x, want zero", zeroRoots[0])
+	}
+	for d := 1; d < len(zeroRoots); d++ {
+		if want := sszHashPair(&zeroRoots[d-1], &zeroRoots[d-1]); zeroRoots[d] != want {
+			t.Errorf("depth %d: root %x, want %x", d, zeroRoots[d], want)
+		}
+	}
+}
