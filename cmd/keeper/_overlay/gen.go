@@ -61,6 +61,14 @@
 //   - math_floor_asm.go: math does not use its assembly for Floor, Ceil and
 //     Trunc, the floating-point instructions of the Go tree that are left.
 //
+// And one is there for a precompile of the zkVM:
+//
+//   - sha256block_wasm.go: the block function of SHA-256 is ZisK's
+//     instruction for it, so that every digest of the program takes it: the
+//     SHA-256 precompile of the EVM, the hash of a block's requests, the
+//     versioned hash of a blob. The riscv64 guest has sha256block_riscv64.s
+//     for the same.
+//
 // The standard library's own tests are the check of a replacement, with a
 // toolchain that has them, a WASI runtime, and GOROOT/lib/wasm in PATH:
 //
@@ -105,6 +113,7 @@ var replacements = []struct{ file, replaces, original string }{
 	{"memmove_wasm.s", "runtime/memmove_wasm.s", "1f5cc91a77bc47b2d7bafab90df1ab24e950d1315e1e14243f2d23ab1a726bac"},
 	{"encoding_binary.go", "encoding/binary/binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
 	{"internal_byteorder.go", "internal/byteorder/byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
+	{"sha256block_wasm.go", "crypto/internal/fips140/sha256/sha256block_noasm.go", "b481697aa528de27d61b405f4cdc5f5ab262c0a64d291a6d8e17ecf2e6f0793d"},
 }
 
 func main() {

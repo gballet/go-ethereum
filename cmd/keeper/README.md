@@ -164,6 +164,8 @@ In a guest every instruction executed is proven, and a function call costs sixty
 
   The scheduler, the stack switches and the rest of what is specific to wasm in the runtime are 0.1% of the steps of a block. What is left of the runtime is the maps (a tenth of the steps), which are ordinary Go compiled to wasm like the rest: five instructions of the zkVM where the RISC-V build has one.
 
+- `_overlay` gives the SHA-256 of the standard library ZisK's precompile for its block function, one instruction a block, in the wasm guest and in the riscv64 one. Every digest of the program takes it, as it does in a guest built with ZisK's own Go: the SHA-256 precompile of the EVM, the hash of a block's requests, the versioned hash of a blob. The root of a stateless input's payload request, which is nearly all the SHA-256 of a block, calls the precompile itself (`sha256_zisk.go`).
+
 ## Creating a Custom Platform Implementation
 
 To add support for a new platform (e.g., "myplatform"), create a new file with the appropriate build tag:

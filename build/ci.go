@@ -137,6 +137,8 @@ var (
 				// A big-endian word in one load, reversed.
 				{"src/encoding/binary/binary.go", "_overlay/encoding_binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
 				{"src/internal/byteorder/byteorder.go", "_overlay/internal_byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
+				// SHA-256 on ZisK's precompile, whatever package hashes.
+				{"src/crypto/internal/fips140/sha256/sha256block_noasm.go", "_overlay/sha256block_wasm.go", "b481697aa528de27d61b405f4cdc5f5ab262c0a64d291a6d8e17ecf2e6f0793d"},
 			},
 			// The allocator of the overlay is mallocgc: the compiler is not
 			// to call the size-specialized ones.
@@ -206,6 +208,8 @@ var (
 				// byte at a time on riscv64.
 				{"src/encoding/binary/binary.go", "_overlay/encoding_binary.go", "fc4fab16ee184c5eaafb75c2e2b8728c9dd04228f96ec8d394c9d3110f9c91df"},
 				{"src/internal/byteorder/byteorder.go", "_overlay/internal_byteorder.go", "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb"},
+				// SHA-256 on ZisK's precompile, whatever package hashes.
+				{"src/crypto/internal/fips140/sha256/sha256block_riscv64.s", "_overlay/sha256block_riscv64.s", "5b2d828f24ef41d7de1da4d6debdacaf5f30711d490199e815172851588f58e7"},
 			},
 			// rva22u64 lets the compiler use the Zba, Zbb and Zbs extensions,
 			// which ZisK decodes. ZISK_FLOAT=soft makes the libc's context
