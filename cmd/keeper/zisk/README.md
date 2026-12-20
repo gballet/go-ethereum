@@ -126,7 +126,7 @@ go-ethereum's own code has floating-point arithmetic in what the keeper links of
 | valid payload | exit 0 | 1,718,180 |
 | header state root replaced | `stateless self-validation root mismatch`, exit 11 | 1,724,024 |
 
-`internal/precompilecheck` built the same way passes its 46,149 checks in 1,812,370,823 steps: the precompile test vectors of `core/vm`, those of MODEXP included, the secp256k1 group law, DIV, MOD, SDIV, SMOD, MUL, ADDMOD and MULMOD run in the EVM against `uint256` on 6,432 sets of operands, and the SHA-256 of the standard library on messages of every length up to 300 bytes, at every alignment.
+`internal/precompilecheck` built the same way passes its 59,029 checks: the precompile test vectors of `core/vm`, those of MODEXP included, the secp256k1 group law, ADD, DIV, MOD, SDIV, SMOD, MUL, EXP, ADDMOD and MULMOD run in the EVM against `uint256` on 6,432 sets of operands, the SHA-256 of the standard library on messages of every length up to 300 bytes, at every alignment, and Keccak-256 on those up to 700 bytes.
 
 ### Where the steps go
 

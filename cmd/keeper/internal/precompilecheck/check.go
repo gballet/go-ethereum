@@ -85,6 +85,8 @@ func main() {
 	passed, failed = passed+wp, failed+wf
 	sp, sf := checkSha256()
 	passed, failed = passed+sp, failed+sf
+	kp, kf := checkKeccak()
+	passed, failed = passed+kp, failed+kf
 	fmt.Printf("precompiles: %d passed, %d failed\n", passed, failed)
 	if failed > 0 {
 		os.Exit(1)
@@ -172,11 +174,13 @@ func checkWords() (passed, failed int) {
 		op   vm.OpCode
 		want func(z, x, y, m *uint256.Int)
 	}{
+		{vm.ADD, func(z, x, y, m *uint256.Int) { z.Add(x, y) }},
 		{vm.DIV, func(z, x, y, m *uint256.Int) { z.Div(x, y) }},
 		{vm.MOD, func(z, x, y, m *uint256.Int) { z.Mod(x, y) }},
 		{vm.SDIV, func(z, x, y, m *uint256.Int) { z.SDiv(x, y) }},
 		{vm.SMOD, func(z, x, y, m *uint256.Int) { z.SMod(x, y) }},
 		{vm.MUL, func(z, x, y, m *uint256.Int) { z.Mul(x, y) }},
+		{vm.EXP, func(z, x, y, m *uint256.Int) { z.Exp(x, y) }},
 		{vm.ADDMOD, func(z, x, y, m *uint256.Int) { z.AddMod(x, y, m) }},
 		{vm.MULMOD, func(z, x, y, m *uint256.Int) { z.MulMod(x, y, m) }},
 	}
@@ -264,6 +268,58 @@ func checkSha256() (passed, failed int) {
 			}
 			h.Write(msg)
 			pieces = pieces && bytes.Equal(h.Sum(nil), sum[:])
+		}
+		check(fold.Sum64() == want[off], fmt.Sprintf("offset %d", off))
+		check(pieces, fmt.Sprintf("offset %d, in pieces", off))
+	}
+	return
+}
+
+// checkKeccak hashes messages of every length up to five blocks, at every
+// alignment: ZisK's keccak256 absorbs the blocks of an aligned message where
+// they are, and those of any other through a copy. What the digests fold to
+// was computed apart, with a Keccak-256 written in Python.
+func checkKeccak() (passed, failed int) {
+	check := func(ok bool, name string) {
+		if ok {
+			passed++
+		} else {
+			failed++
+			fmt.Fprintf(os.Stderr, "FAIL keccak/%s\n", name)
+		}
+	}
+	const maxLen = 700
+	want := [8]uint64{
+		0x8603fde3577f9de5, 0xcfa99062b382740a, 0xa8b4d76c99797417, 0x3eb6e70a9f7c9dc9,
+		0x520b69ceba45f5aa, 0xc2fd95c634094a3b, 0xe86a71125864d3b7, 0x28964829e68a9070,
+	}
+	buf := make([]byte, 8+8+maxLen)
+	start := int(-uintptr(unsafe.Pointer(&buf[0])) & 7)
+	region := buf[start : start+8+maxLen] // starts at a multiple of 8
+	for j := range region {
+		region[j] = byte(j*131 + 17)
+	}
+	for off := range 8 {
+		var (
+			fold   = fnv.New64a()
+			pieces = true
+		)
+		for n := 0; n <= maxLen; n++ {
+			msg := region[off : off+n]
+			sum := crypto.Keccak256Hash(msg)
+			fold.Write(sum[:])
+			// The same message, written in pieces that end before the end
+			// of a block, at it and after it.
+			h := crypto.NewKeccakState()
+			for _, size := range []int{1, 134, 1, 1, 136, 271} {
+				size = min(size, len(msg))
+				h.Write(msg[:size])
+				msg = msg[size:]
+			}
+			h.Write(msg)
+			var got common.Hash
+			h.Read(got[:])
+			pieces = pieces && got == sum
 		}
 		check(fold.Sum64() == want[off], fmt.Sprintf("offset %d", off))
 		check(pieces, fmt.Sprintf("offset %d, in pieces", off))
