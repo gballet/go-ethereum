@@ -23,12 +23,19 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// The arithmetic that a zkVM may have a precompile for: DIV, MOD, ADDMOD and
-// MULMOD on the words of the EVM, and the exponentiation of MODEXP. This file
-// is the arithmetic of every other build; arith_zisk.go is that of ZisK.
+// The arithmetic that a zkVM may have a precompile for: MUL, DIV, MOD,
+// ADDMOD, MULMOD and EXP on the words of the EVM, and the exponentiation of
+// MODEXP. This file is the arithmetic of every other build; arith_zisk.go
+// is that of ZisK.
 
 // wordDiv sets z to x / y, as DIV does.
 func wordDiv(z, x, y *uint256.Int) { z.Div(x, y) }
+
+// wordMul sets z to x * y, as MUL does.
+func wordMul(z, x, y *uint256.Int) { z.Mul(x, y) }
+
+// wordExp sets z to x ** y, as EXP does.
+func wordExp(z, x, y *uint256.Int) { z.Exp(x, y) }
 
 // wordMod sets z to x % y, as MOD does.
 func wordMod(z, x, y *uint256.Int) { z.Mod(x, y) }

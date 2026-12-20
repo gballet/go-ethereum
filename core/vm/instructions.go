@@ -40,7 +40,7 @@ func opSub(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opMul(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	x, y := scope.Stack.pop1Peek1()
-	y.Mul(x, y)
+	wordMul(y, x, y)
 	return nil, nil
 }
 
@@ -70,7 +70,7 @@ func opSmod(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 
 func opExp(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	base, exponent := scope.Stack.pop1Peek1()
-	exponent.Exp(base, exponent)
+	wordExp(exponent, base, exponent)
 	return nil, nil
 }
 

@@ -30,6 +30,9 @@ import (
 // machine made for it, where the same arithmetic in instructions is hundreds
 // of rows of the main one. An ADDMOD is that machine's a*1+b. The results
 // are those of the EVM in every case, a zero divisor or modulus included.
+//
+// ADD is not here: a guest reaches a precompile through a call, which costs
+// more than the four additions with carry.
 
 // le is x as ZisK takes a word: four limbs, least significant first, which
 // is what a uint256.Int is.
@@ -43,6 +46,16 @@ func wordDiv(z, x, y *uint256.Int) {
 		return
 	}
 	*le(z) = zkvm.U256LEDiv(le(x), le(y))
+}
+
+// wordMul sets z to x * y, as MUL does.
+func wordMul(z, x, y *uint256.Int) {
+	*le(z) = zkvm.U256LEMul(le(x), le(y))
+}
+
+// wordExp sets z to x ** y, as EXP does.
+func wordExp(z, x, y *uint256.Int) {
+	*le(z) = zkvm.U256LEExp(le(x), le(y))
 }
 
 // wordMod sets z to x % y, as MOD does.

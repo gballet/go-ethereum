@@ -1080,7 +1080,7 @@ mainLoop:
 			*at = uint64(uintptr(ip)-uintptr(base)) + 1
 			switch op {
 			case MUL:
-				y.Mul(x, y)
+				wordMul(y, x, y)
 			case DIV:
 				wordDiv(y, x, y)
 			default:
