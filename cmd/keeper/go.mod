@@ -3,9 +3,10 @@ module github.com/ethereum/go-ethereum/cmd/keeper
 go 1.26.0
 
 require (
-	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da
+	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261222201236-1177c6b74780
 	github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20251001021608-1fe7b43fc4d6
 	github.com/ethereum/go-ethereum v0.0.0-00010101000000-000000000000
+	github.com/holiman/uint256 v1.3.2
 )
 
 require (
@@ -24,7 +25,6 @@ require (
 	github.com/gofrs/flock v0.12.1 // indirect
 	github.com/golang/snappy v1.0.1-0.20260716114414-9ae09f520e93 // indirect
 	github.com/holiman/bloomfilter/v2 v2.0.3 // indirect
-	github.com/holiman/uint256 v1.3.2 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/supranational/blst v0.3.16 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect

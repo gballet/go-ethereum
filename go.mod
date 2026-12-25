@@ -113,7 +113,7 @@ require (
 )
 
 require (
-	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da
+	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261222201236-1177c6b74780
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.7.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.3.0 // indirect
 	github.com/DataDog/zstd v1.5.7 // indirect
